@@ -1,0 +1,598 @@
+"""Main window: toolbar, sidebar (files, channel, spectra), pages."""
+from __future__ import annotations
+
+import os
+
+import numpy as np
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QKeySequence, QPalette
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
+                               QSizePolicy, QStackedWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
+
+from .. import __version__
+from .. import io as eio
+from ..export import write_excel
+from . import theme
+from .common import dot_icon, spectrum_colors
+from .page_data import DataPage, spectra_long
+from .page_drt import DRTPage
+from .page_fit import FitPage
+from .page_kk import KKPage
+from .state import CHANNEL_SHORT, AppState, Task, run_task
+from .widgets import SegmentedControl, Switch, button, icon, label, primary_button, section_header
+
+FILE_FILTER = "EIS data (*.mpr *.mpt *.csv *.txt);;BioLogic binary (*.mpr);;EC-Lab text (*.mpt);;All files (*)"
+
+
+def resource_path(*parts):
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(here, *parts)
+
+
+class Sidebar(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        st = win.state
+        self.setObjectName("sidebar")
+        self.setFixedWidth(272)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 10)
+        lay.setSpacing(7)
+
+        # files
+        row = QHBoxLayout()
+        row.addWidget(section_header("Files"))
+        row.addStretch(1)
+        add = QToolButton()
+        add.setIcon(icon("ph.plus"))
+        add.setToolTip("Open files…")
+        add.clicked.connect(win.open_files)
+        self.add_btn = add
+        row.addWidget(add)
+        lay.addLayout(row)
+        self.files = QListWidget()
+        self.files.setMaximumHeight(96)
+        self.files.setTextElideMode(Qt.ElideMiddle)
+        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.files.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self._file_menu)
+        self.files.currentTextChanged.connect(lambda t: t and t != st.active and st.set_active(t))
+        lay.addWidget(self.files)
+
+        # channel
+        lay.addWidget(section_header("Impedance channel"))
+        self.channel = SegmentedControl(["WE", "CE", "Cell"])
+        self.channel.setToolTip("WE: Ewe/I (working vs reference)\nCE: Ece/I (counter vs reference)\n"
+                                "Cell: (Ewe − Ece)/I = Z_WE + Z_CE")
+        self.channel.currentChanged.connect(self._channel)
+        lay.addWidget(self.channel)
+        self.chan_note = label("", "warning", wrap=True)
+        self.chan_note.hide()
+        lay.addWidget(self.chan_note)
+
+        # spectra
+        lay.addWidget(section_header("Spectra"))
+        g = QHBoxLayout()
+        g.addWidget(label("Split by", "secondary"))
+        self.split = QComboBox()
+        self.split.currentIndexChanged.connect(self._split)
+        g.addWidget(self.split, 1)
+        lay.addLayout(g)
+        g = QHBoxLayout()
+        g.addWidget(label("Select by", "secondary"))
+        self.select_by = QComboBox()
+        self.select_by.currentIndexChanged.connect(self._sel_by)
+        g.addWidget(self.select_by, 1)
+        lay.addLayout(g)
+        self.sw_all = Switch("All cycles", True)
+        self.sw_all.toggled.connect(self._apply_sel)
+        lay.addWidget(self.sw_all)
+        self.sel_edit = QLineEdit("1")
+        self.sel_edit.setPlaceholderText("e.g. 5 · 1,3,7 · 10-20 · 1-179:10 · last")
+        self.sel_edit.setToolTip("Cycles to show:\n  5\n  1,3,7\n  10-20\n  1-179:10  (every 10th)\n  last")
+        self.sel_edit.setEnabled(False)
+        self.sel_edit.returnPressed.connect(self._apply_sel)
+        self.sel_edit.editingFinished.connect(self._apply_sel)
+        lay.addWidget(self.sel_edit)
+        self.sel_msg = label("", "secondary", wrap=True)
+        lay.addWidget(self.sel_msg)
+        self.list = QListWidget()
+        self.list.setUniformItemSizes(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.currentItemChanged.connect(self._current)
+        lay.addWidget(self.list, 1)
+
+        # filter
+        lay.addWidget(section_header("Frequency filter"))
+        g = QHBoxLayout()
+        self.fmin = QLineEdit()
+        self.fmin.setPlaceholderText("f min (Hz)")
+        self.fmax = QLineEdit()
+        self.fmax.setPlaceholderText("f max (Hz)")
+        for w in (self.fmin, self.fmax):
+            w.editingFinished.connect(self._filter)
+            g.addWidget(w)
+        lay.addLayout(g)
+        self.sw_ind = Switch("Drop inductive points (−Z″ < 0)")
+        self.sw_ind.toggled.connect(self._filter)
+        lay.addWidget(self.sw_ind)
+
+        st.filesChanged.connect(self.on_files)
+        st.spectraChanged.connect(self.on_spectra)
+        st.currentChanged.connect(self.on_current)
+        self._busy = False
+        self._controls = [self.channel, self.split, self.select_by, self.sw_all, self.sel_edit, self.fmin, self.fmax,
+                          self.sw_ind]
+        self._enable(False)
+
+    def _enable(self, on):
+        for w in self._controls:
+            w.setEnabled(on)
+        if on:
+            self.sel_edit.setEnabled(not self.sw_all.isChecked())
+
+    # ---------------- state -> widgets
+    def on_files(self):
+        st = self.win.state
+        self.files.blockSignals(True)
+        self.files.clear()
+        for n in st.files:
+            it = QListWidgetItem(icon("ph.file-text", theme.current()["text2"]), n)
+            it.setToolTip(st.paths.get(n, n))
+            self.files.addItem(it)
+            if n == st.active:
+                self.files.setCurrentItem(it)
+        self.files.blockSignals(False)
+
+    def on_spectra(self):
+        st = self.win.state
+        self._busy = True
+        ef = st.ef
+        self._enable(ef is not None)
+        note = ef.channel_notes().get(st.channel, "") if ef is not None else ""
+        self.chan_note.setText("⚠ " + note if note else "")
+        self.chan_note.setVisible(bool(note))
+        chans = ef.available_channels() if ef is not None else []
+        for b, full in zip(self.channel.buttons, ["WE (Ewe/I)", "CE (Ece/I)", "Cell (WE-CE)"]):
+            b.setEnabled(full in chans)
+            if full == st.channel:
+                b.setChecked(True)
+        self.split.blockSignals(True)
+        self.split.clear()
+        opts = ["auto", "sweep"] + (ef.counters() if ef is not None else [])
+        for o in opts:
+            self.split.addItem({"auto": "Auto", "sweep": "Frequency sweep"}.get(o, f"“{o}” changes"), o)
+        self.split.setCurrentIndex(max(self.split.findData(st.split_method), 0))
+        self.split.blockSignals(False)
+        self.select_by.blockSignals(True)
+        self.select_by.clear()
+        self.select_by.addItem("Spectrum # (1…N)", "index")
+        if st.spectra_all:
+            for c in ("cycle number", "half cycle", "z cycle"):
+                if c in st.spectra_all[0].meta:
+                    self.select_by.addItem(f"EC-Lab {c}", c)
+        self.select_by.setCurrentIndex(max(self.select_by.findData(st.select_by), 0))
+        self.select_by.blockSignals(False)
+
+        self.list.blockSignals(True)
+        self.list.clear()
+        cols, _, _ = spectrum_colors(st.selected, "spectrum #")
+        for s, c in zip(st.selected, cols):
+            extra = []
+            if "Ewe_V" in s.meta:
+                extra.append(f"{s.meta['Ewe_V']:.3f} V")
+            if "Ece_V" in s.meta:
+                extra.append(f"{s.meta['Ece_V']:.3f} V")
+            it = QListWidgetItem(dot_icon(c), f"#{s.index}" + ("     " + " · ".join(extra) if extra else ""))
+            it.setData(Qt.UserRole, s.index)
+            it.setToolTip("\n".join(f"{k}: {v:.5g}" if isinstance(v, float) else f"{k}: {v}" for k, v in s.meta.items()))
+            self.list.addItem(it)
+            if st.current is not None and s.index == st.current.index:
+                self.list.setCurrentItem(it)
+        self.list.blockSignals(False)
+        if st.selection_error:
+            self.sel_msg.setObjectName("error")
+            self.sel_msg.setText(st.selection_error)
+        else:
+            self.sel_msg.setObjectName("secondary")
+            self.sel_msg.setText(f"{len(st.selected)} of {len(st.spectra_all)} spectra selected" if st.spectra_all else "")
+        self.sel_msg.style().unpolish(self.sel_msg)
+        self.sel_msg.style().polish(self.sel_msg)
+        self._busy = False
+
+    def on_current(self):
+        st = self.win.state
+        if st.current is None:
+            return
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.UserRole) == st.current.index:
+                self.list.blockSignals(True)
+                self.list.setCurrentItem(it)
+                self.list.scrollToItem(it)
+                self.list.blockSignals(False)
+                break
+
+    # ---------------- widgets -> state
+    def _channel(self, i):
+        if self._busy:
+            return
+        st = self.win.state
+        st.channel = ["WE (Ewe/I)", "CE (Ece/I)", "Cell (WE-CE)"][i]
+        st.recompute()
+
+    def _split(self, i):
+        if self._busy:
+            return
+        st = self.win.state
+        st.split_method = self.split.itemData(i)
+        st.recompute()
+
+    def _sel_by(self, i):
+        if self._busy:
+            return
+        self.win.state.select_by = self.select_by.itemData(i)
+        self._apply_sel()
+
+    def _apply_sel(self, *_):
+        st = self.win.state
+        self.sel_edit.setEnabled(not self.sw_all.isChecked())
+        txt = "all" if self.sw_all.isChecked() else self.sel_edit.text()
+        if txt == st.selection_text and not _:
+            return
+        st.selection_text = txt
+        st.apply_selection()
+
+    def _filter(self, *_):
+        st = self.win.state
+
+        def num(w):
+            try:
+                v = float(w.text().replace(",", "."))
+                return v if v > 0 else None
+            except ValueError:
+                return None
+        st.fmin, st.fmax, st.drop_inductive = num(self.fmin), num(self.fmax), self.sw_ind.isChecked()
+        st.apply_selection()
+
+    def _current(self, it, _prev=None):
+        if it is not None:
+            self.win.state.set_current(it.data(Qt.UserRole))
+
+    def _file_menu(self, pos):
+        it = self.files.itemAt(pos)
+        if it is None:
+            return
+        m = QMenu(self)
+        a = m.addAction("Close File")
+        if m.exec(self.files.mapToGlobal(pos)) is a:
+            self.win.state.remove_file(it.text())
+
+
+class EmptyState(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.setObjectName("content")
+        lay = QVBoxLayout(self)
+        lay.addStretch(1)
+        box = QFrame()
+        box.setObjectName("emptyState")
+        box.setFixedSize(520, 300)
+        b = QVBoxLayout(box)
+        b.setSpacing(10)
+        b.addStretch(1)
+        self.ic = QLabel()
+        self.ic.setAlignment(Qt.AlignCenter)
+        b.addWidget(self.ic)
+        t = QLabel("Drop BioLogic files here")
+        f = t.font()
+        f.setPointSizeF(f.pointSizeF() * 1.6)
+        f.setWeight(f.Weight.DemiBold)
+        t.setFont(f)
+        t.setAlignment(Qt.AlignCenter)
+        b.addWidget(t)
+        s = label(".mpr files can be opened directly — no text export needed.\nAlso reads .mpt and 3-column .csv/.txt.",
+                  "secondary")
+        s.setAlignment(Qt.AlignCenter)
+        b.addWidget(s)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        ob = primary_button("Open Files…", "ph.folder-open")
+        ob.clicked.connect(win.open_files)
+        row.addWidget(ob)
+        row.addStretch(1)
+        b.addSpacing(6)
+        b.addLayout(row)
+        b.addStretch(1)
+        h = QHBoxLayout()
+        h.addStretch(1)
+        h.addWidget(box)
+        h.addStretch(1)
+        lay.addLayout(h)
+        lay.addStretch(1)
+        self.refresh()
+
+    def refresh(self):
+        self.ic.setPixmap(icon("ph.folder-open", theme.current()["accent"]).pixmap(56, 56))
+
+
+class MethodsDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Methods & References")
+        self.resize(820, 760)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        tb = QTextBrowser()
+        tb.setOpenExternalLinks(True)
+        for p in (resource_path("METHODS.md"), resource_path("..", "..", "METHODS.md")):
+            if os.path.exists(p):
+                with open(p, encoding="utf-8") as fh:
+                    tb.setMarkdown(fh.read())
+                break
+        lay.addWidget(tb)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.settings = QSettings("EISAnalyzer", "EISAnalyzer")
+        self.state = AppState()
+        self.setWindowTitle("EIS Analyzer")
+        self.setAcceptDrops(True)
+        self.setUnifiedTitleAndToolBarOnMac(True)
+        self.resize(1500, 940)
+        self.setMinimumSize(1100, 700)
+
+        # ---------- toolbar
+        tb = self.addToolBar("Main")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(18, 18))
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.act_open = QAction("Open", self)
+        self.act_open.setShortcut(QKeySequence.Open)
+        self.act_open.triggered.connect(self.open_files)
+        tb.addAction(self.act_open)
+        self.act_export = QAction("Export", self)
+        self.act_export.setShortcut(QKeySequence("Ctrl+E"))
+        self.act_export.setToolTip("Export all results of the active file to one Excel workbook")
+        self.act_export.triggered.connect(self.export_session)
+        tb.addAction(self.act_export)
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(sp)
+        self.nav = SegmentedControl(["Data", "KK Test", "Circuit Fit", "DRT"])
+        self.nav.setMinimumWidth(420)
+        tb.addWidget(self.nav)
+        sp2 = QWidget()
+        sp2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(sp2)
+        self.appearance_btn = QToolButton()
+        self.appearance_btn.setPopupMode(QToolButton.InstantPopup)
+        self.appearance_btn.setToolTip("Appearance")
+        tb.addWidget(self.appearance_btn)
+        self.act_help = QAction("Methods", self)
+        self.act_help.triggered.connect(lambda: MethodsDialog(self).exec())
+        tb.addAction(self.act_help)
+
+        # ---------- central
+        central = QWidget()
+        h = QHBoxLayout(central)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        self.sidebar = Sidebar(self)
+        h.addWidget(self.sidebar)
+        self.stack = QStackedWidget()
+        self.empty = EmptyState(self)
+        self.data_page = DataPage(self.state)
+        self.kk_page = KKPage(self.state, self.show_status)
+        self.fit_page = FitPage(self.state, self.show_status)
+        self.drt_page = DRTPage(self.state, self.show_status)
+        self.pages = [self.data_page, self.kk_page, self.fit_page, self.drt_page]
+        self.stack.addWidget(self.empty)
+        for p in self.pages:
+            self.stack.addWidget(p)
+        h.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
+        self.nav.currentChanged.connect(self._nav)
+
+        # ---------- status bar
+        self.status_label = QLabel("Ready")
+        self.statusBar().addWidget(self.status_label, 1)
+        self.busy = QProgressBar()
+        self.busy.setRange(0, 0)
+        self.busy.setFixedWidth(120)
+        self.busy.hide()
+        self.statusBar().addPermanentWidget(self.busy)
+        self.statusBar().addPermanentWidget(QLabel(f"EIS Analyzer {__version__}  "))
+
+        # ---------- menus & appearance
+        self._build_menus()
+        self.appearance = self.settings.value("appearance", "system")
+        self._apply_appearance(self.appearance, save=False)
+        QGuiApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.appearance == "system"
+                                                                and self._apply_appearance("system", save=False))
+
+        self.state.filesChanged.connect(self._files_changed)
+        geo = self.settings.value("geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+        self._files_changed()
+
+    # ------------------------------------------------------------------ menus
+    def _build_menus(self):
+        mb = self.menuBar()
+        fm = mb.addMenu("&File")
+        fm.addAction(self.act_open)
+        fm.addAction(self.act_export)
+        fm.addSeparator()
+        q = QAction("Quit", self)
+        q.setShortcut(QKeySequence.Quit)
+        q.triggered.connect(self.close)
+        fm.addAction(q)
+        vm = mb.addMenu("&View")
+        for i, n in enumerate(["Data", "KK Test", "Circuit Fit", "DRT"]):
+            a = QAction(n, self)
+            a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+            a.triggered.connect(lambda _=False, i=i: self.nav.setCurrentIndex(i))
+            vm.addAction(a)
+        vm.addSeparator()
+        am = vm.addMenu("Appearance")
+        self.appearance_group = QActionGroup(self)
+        self.appearance_actions = {}
+        for key, text in (("light", "Light"), ("dark", "Dark"), ("system", "Use System Setting")):
+            a = QAction(text, self, checkable=True)
+            a.triggered.connect(lambda _=False, k=key: self._apply_appearance(k))
+            self.appearance_group.addAction(a)
+            am.addAction(a)
+            self.appearance_actions[key] = a
+        self.appearance_btn.setMenu(am)
+        hm = mb.addMenu("&Help")
+        hm.addAction(self.act_help)
+        ab = QAction("About EIS Analyzer", self)
+        ab.triggered.connect(self._about)
+        hm.addAction(ab)
+
+    def _about(self):
+        QMessageBox.about(self, "EIS Analyzer",
+                          f"<b>EIS Analyzer {__version__}</b><br>BioLogic (D)EIS import, equivalent-circuit fitting "
+                          "and Tikhonov DRT.<br><br>See Help ▸ Methods for equations, validation and references.")
+
+    # ------------------------------------------------------------------ appearance
+    def effective_scheme(self, mode):
+        if mode in ("light", "dark"):
+            return mode
+        cs = QGuiApplication.styleHints().colorScheme()
+        return "dark" if cs == Qt.ColorScheme.Dark else "light"
+
+    def _apply_appearance(self, mode, save=True):
+        self.appearance = mode
+        if save:
+            self.settings.setValue("appearance", mode)
+        self.appearance_actions[mode].setChecked(True)
+        t = theme.set_theme(self.effective_scheme(mode))
+        app = QApplication.instance()
+        pal = QPalette()
+        for role, key in ((QPalette.Window, "bg"), (QPalette.Base, "card"), (QPalette.AlternateBase, "header_bg"),
+                          (QPalette.Text, "text"), (QPalette.WindowText, "text"), (QPalette.Button, "control"),
+                          (QPalette.ButtonText, "text"), (QPalette.Highlight, "accent"), (QPalette.ToolTipBase, "card"),
+                          (QPalette.ToolTipText, "text"), (QPalette.PlaceholderText, "text3")):
+            pal.setColor(role, QColor(t[key]))
+        pal.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+        app.setPalette(pal)
+        app.setStyleSheet(theme.stylesheet(t))
+        self.appearance_btn.setIcon(icon({"light": "ph.sun", "dark": "ph.moon", "system": "ph.circle-half"}[mode], t["text"]))
+        self.appearance_btn.setText({"light": "Light", "dark": "Dark", "system": "System"}[mode])
+        self.appearance_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.act_open.setIcon(icon("ph.folder-open", t["text"]))
+        self.act_export.setIcon(icon("ph.export", t["text"]))
+        self.act_help.setIcon(icon("ph.question", t["text"]))
+        self.sidebar.add_btn.setIcon(icon("ph.plus", t["text"]))
+        from PySide6.QtWidgets import QPushButton
+        for b in self.findChildren(QPushButton):
+            n = b.property("icname")
+            if n:
+                b.setIcon(icon(n, "#FFFFFF" if b.property("icwhite") else t["text"]))
+        self.empty.refresh()
+        self.sidebar.on_files()
+        for p in self.pages:
+            for card in p.findChildren(type(self.data_page.nyq)):
+                card.refresh_icons()
+            p.refresh_theme()
+
+    # ------------------------------------------------------------------ files
+    def _files_changed(self):
+        has = bool(self.state.files)
+        self.stack.setCurrentIndex(1 + self.nav.currentIndex() if has else 0)
+        self.act_export.setEnabled(has)
+
+    def _nav(self, i):
+        if self.state.files:
+            self.stack.setCurrentIndex(1 + i)
+
+    def open_files(self):
+        start = self.settings.value("last_dir", os.path.expanduser("~"))
+        fns, _ = QFileDialog.getOpenFileNames(self, "Open EIS files", start, FILE_FILTER)
+        self.load_paths(fns)
+
+    def load_paths(self, paths):
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths:
+            return
+        self.settings.setValue("last_dir", os.path.dirname(paths[0]))
+        self.busy.show()
+        self.show_status(f"Reading {len(paths)} file(s)…")
+
+        def load_all():
+            out, errs = [], []
+            for p in paths:
+                try:
+                    out.append((os.path.basename(p), eio.load_file(p), p))
+                except Exception as e:  # noqa: BLE001
+                    errs.append(f"{os.path.basename(p)}: {e}")
+            return out, errs
+
+        def done(res):
+            out, errs = res
+            self.busy.hide()
+            for name, ef, p in out:
+                self.state.add_file(name, ef, p)
+            if out:
+                self.show_status(f"Loaded {', '.join(n for n, _, _ in out)} · {len(self.state.spectra_all)} spectra")
+                no_eis = [n for n, ef, _ in out if not ef.available_channels()]
+                if no_eis:
+                    QMessageBox.information(self, "No impedance data",
+                                            "These files contain no impedance (EIS) data and cannot be analysed here:\n\n"
+                                            + "\n".join(f"• {n}  ({self.state.files[n].technique or 'unknown technique'})"
+                                                         for n in no_eis))
+            if errs:
+                QMessageBox.warning(self, "Could not open", "\n\n".join(errs))
+
+        run_task(Task(load_all), done, lambda m: (self.busy.hide(), QMessageBox.warning(self, "Error", m)))
+
+    def dragEnterEvent(self, e):  # noqa: N802
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):  # noqa: N802
+        self.load_paths([u.toLocalFile() for u in e.mimeData().urls()])
+
+    # ------------------------------------------------------------------ export
+    def export_session(self):
+        st = self.state
+        if not st.files:
+            return
+        base = (st.active or "results").rsplit(".", 1)[0]
+        fn, _ = QFileDialog.getSaveFileName(self, "Export all results", f"{base}_{CHANNEL_SHORT.get(st.channel, '')}_results.xlsx",
+                                            "Excel workbook (*.xlsx)")
+        if not fn:
+            return
+        sheets = {"Spectra (long format)": spectra_long(st.selected), "Spectrum metadata": eio.spectra_table(st.selected)}
+        fb = st.fit_batch.get(st.key())
+        if fb:
+            sheets["Circuit fit (batch)"] = fb["table"]
+        cur = self.fit_page._frames_current()
+        for k, v in cur.items():
+            if k != "Data":
+                sheets[f"Fit current {k}"] = v
+        for k, v in self.kk_page._frames_batch().items():
+            sheets[k] = v
+        for k, v in self.drt_page._frames_batch().items():
+            sheets[f"DRT batch {k}"] = v
+        for k, v in self.drt_page._frames_single().items():
+            sheets[f"DRT current {k}"] = v
+        info = st.info()
+        info.update({k: v for k, v in self.fit_page._info().items() if k not in info})
+        info.update({k: v for k, v in self.drt_page._info().items() if k not in info})
+        write_excel(fn if fn.endswith(".xlsx") else fn + ".xlsx", sheets, info)
+        self.show_status(f"Exported {os.path.basename(fn)}")
+
+    # ------------------------------------------------------------------
+    def show_status(self, msg):
+        self.status_label.setText(msg)
+
+    def closeEvent(self, e):  # noqa: N802
+        self.settings.setValue("geometry", self.saveGeometry())
+        super().closeEvent(e)

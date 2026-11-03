@@ -1,0 +1,11 @@
+build/
+dist/
+.build-venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Private measurement data: never commit
+sample_data/*.mpr
+sample_data/*.mpt
+*.mpr
+*.mpt

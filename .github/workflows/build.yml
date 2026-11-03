@@ -1,0 +1,78 @@
+# Builds stand-alone Windows and macOS applications on GitHub's servers.
+#  * Actions tab -> "Build apps" -> "Run workflow": builds and offers the files as run artifacts.
+#  * Pushing a version tag (git tag v0.1.0 && git push origin v0.1.0) additionally
+#    publishes them on the repository's Releases page for anyone to download.
+name: Build apps
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: pip install -r requirements-lock.txt pytest galvani impedance pyDRTtools cvxopt scikit-learn PyQt5
+      # tests that need private .mpr files are skipped automatically
+      - run: QT_QPA_PLATFORM=offscreen pytest -q -rs
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements-lock.txt pyinstaller
+      - run: pyinstaller EISAnalyzer.spec --noconfirm
+      - name: Self-test of the frozen program
+        shell: pwsh
+        run: |
+          $f = (Resolve-Path examples\synthetic_spectrum.csv).Path
+          $p = Start-Process -FilePath "dist\EIS Analyzer\EIS Analyzer.exe" -ArgumentList @("--selftest", "`"$f`"") -Wait -PassThru
+          Get-Content "$env:TEMP\eisanalyzer_selftest.log"
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - run: choco install innosetup -y --no-progress
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\EISAnalyzer.iss'
+        shell: pwsh
+      - run: Compress-Archive -Path "dist\EIS Analyzer" -DestinationPath "dist\EIS-Analyzer-Windows-portable.zip"
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EIS-Analyzer-Windows
+          path: |
+            dist/EIS-Analyzer-Setup.exe
+            dist/EIS-Analyzer-Windows-portable.zip
+  macos:
+    needs: test
+    strategy:
+      matrix:
+        os: [macos-14, macos-13]   # Apple silicon, Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements-lock.txt pyinstaller
+      - run: pyinstaller EISAnalyzer.spec --noconfirm
+      - run: QT_QPA_PLATFORM=offscreen "dist/EIS Analyzer.app/Contents/MacOS/EIS Analyzer" --selftest examples/synthetic_spectrum.csv
+      - run: hdiutil create -volname "EIS Analyzer" -srcfolder "dist/EIS Analyzer.app" -ov -format UDZO "dist/EIS-Analyzer-macOS-${{ runner.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EIS-Analyzer-macOS-${{ runner.arch }}
+          path: dist/*.dmg
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: artifacts}
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true

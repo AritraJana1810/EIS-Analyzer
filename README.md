@@ -1,1 +1,87 @@
+# EIS Analyzer
 
+A desktop application for BioLogic EC-Lab impedance data. It does five things:
+
+* **Data:** opens `.mpr` files directly (also `.mpt` and 3-column CSV). It splits DEIS, looped GEIS/PEIS and Modulo Bat runs into individual spectra. You can show one cycle, a list (`1,3,7`), a range (`10-20`), every n-th (`1-179:10`) or all cycles, selected by spectrum #, EC-Lab cycle number, half cycle or z cycle. You choose the WE, CE or full-cell channel.
+* **KK Test:** a Lin-KK Kramers–Kronig validation of one spectrum or all of them, with residual plots, a residual map, and a one-click filter to the frequency window that passes.
+* **Circuit Fit:** fits circuits you type yourself, e.g. `R0-p(R1,CPE1)-p(R2,CPE2)-Wo1`, and shows the **NRMSE for every fit**.
+  * **Batch fit** all selected spectra, then show parameter trends against spectrum #, potential, time or charge.
+  * **✦ Smart mode** proposes candidate circuits from the DRT and the low-frequency shape, fits them all and ranks them by BIC.
+* **DRT:** Tikhonov-regularised DRT with automatic λ (mGCV, rGCV, GCV, L-curve) or a manual λ, for one spectrum or a batch (overlay, map, trends).
+* **Export:**
+  * every plot can be saved as PNG/SVG/PDF/TIFF at 300 dpi, or as an **Excel workbook containing the plotted numbers**;
+  * **File ▸ Export** writes every result of the session to one workbook.
+* **Appearance:** Light, Dark or Use System Setting (View ▸ Appearance, or the toolbar button).
+
+Equations, validation and references: **Help ▸ Methods** in the app, or `METHODS.md`.
+
+---
+
+## Download
+Get the latest version from the **[Releases page](https://github.com/AritraJana1810/EIS-Analyzer/releases)**. Python is **not** needed.
+
+| System | File | How to start |
+|---|---|---|
+| Windows 10/11 | `EIS-Analyzer-Setup.exe` | Run the installer, then start *EIS Analyzer* from the Start menu |
+| Windows (no install) | `EIS-Analyzer-Windows-portable.zip` | Unzip and double-click `EIS Analyzer.exe` |
+| macOS (Apple silicon / Intel) | `EIS-Analyzer-macOS-ARM64.dmg` / `-X64.dmg` | Open, drag to Applications |
+
+Then drag a BioLogic `.mpr` file onto the window (or click **Open**).
+
+The program is not code-signed:
+* **Windows:** if SmartScreen warns, click **More info → Run anyway**.
+* **macOS:** right-click the app and choose **Open** the first time.
+
+## For users: nothing to install
+Give users the built application. **Python is not needed.**
+* **Windows:** run `EIS-Analyzer-Setup.exe`, or unzip `EIS-Analyzer-Windows-portable.zip` and double-click `EIS Analyzer.exe`.
+* **macOS:** open `EIS-Analyzer-macOS-*.dmg` and drag the app to Applications. The app is not code-signed, so on first launch right-click it and choose **Open**.
+
+To check an installation, run the program with `--selftest file.mpr`. The report is written to `%TEMP%\eisanalyzer_selftest.log` on Windows, or `$TMPDIR/eisanalyzer_selftest.log` on macOS.
+
+## For you: building the application (once per release)
+PyInstaller builds only for the operating system it runs on, so there are two routes.
+
+**A. On a Windows PC** (needs Python 3.12/3.13 from python.org on that PC only):
+double-click `build_windows.bat`. It produces:
+* `dist\EIS Analyzer\EIS Analyzer.exe`
+* `dist\EIS-Analyzer-Windows-portable.zip`
+* `dist\EIS-Analyzer-Setup.exe`, if the free [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed
+
+The script runs the self-test on the sample data before packaging.
+
+**B. Automatically on GitHub** (no Windows or Mac needed):
+1. Push this folder to a GitHub repository.
+2. Open **Actions ▸ Build apps ▸ Run workflow**.
+3. Download the results from the run's Artifacts: the Windows installer and zip, and macOS `.dmg`s for Apple silicon and Intel.
+
+The workflow runs the full test suite first and the self-test on every built program.
+
+**macOS by hand:** run `./build_macos.sh`.
+
+## For developers
+```bash
+pip install -r requirements-dev.txt
+pytest -v                        # 73 tests
+python -m eisanalyzer.gui        # run from source
+```
+The tests compare the code against independent references:
+* galvani (file decoding);
+* impedance.py (circuit elements and Lin-KK);
+* pyDRTtools (DRT matrices, λ-selection scores and the full DRT);
+* analytical ZARC DRTs;
+* Monte-Carlo error estimates;
+* known-truth circuit recovery (smart mode).
+
+The GUI is tested end-to-end off-screen.
+
+## Licence
+EIS Analyzer is free software under the **GNU General Public License v3.0 or later** (see `LICENSE`).
+It is required because the bundled `.mpr` reader, [yadg](https://github.com/dgbowl/yadg) (Kraus, Vetsch & Battaglia, *J. Open Source Softw.* **7** (2022) 4166), is GPL-3.0.
+Other bundled libraries include:
+* Qt / PySide6 (LGPL-3.0)
+* NumPy and SciPy (BSD)
+* matplotlib (PSF-based)
+* pandas (BSD)
+
+Scientific methods and references: see `METHODS.md`.

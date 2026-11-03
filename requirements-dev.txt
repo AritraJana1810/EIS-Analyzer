@@ -1,0 +1,10 @@
+# Independent reference implementations used only by the test suite
+-r requirements.txt
+pytest
+galvani
+impedance
+pyDRTtools
+cvxopt
+scikit-learn
+PyQt5
+pyinstaller
