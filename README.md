@@ -30,7 +30,7 @@ Get the latest version from the **[Releases page](https://github.com/AritraJana1
 |---|---|---|
 | Windows 10/11 | `EIS-Analyzer-Setup.exe` | Run the installer, then start *EIS Analyzer* from the Start menu |
 | Windows (no install) | `EIS-Analyzer-Windows-portable.zip` | Unzip and double-click `EIS Analyzer.exe` |
-| macOS (Apple silicon / Intel) | `EIS-Analyzer-macOS-ARM64.dmg` / `-X64.dmg` | Open, drag to Applications |
+| macOS (Apple silicon) | `EIS-Analyzer-macOS-ARM64.dmg` | Open, drag to Applications |
 
 Then drag a BioLogic `.mpr` file onto the window (or click **Open**).
 

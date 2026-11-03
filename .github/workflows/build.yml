@@ -51,7 +51,7 @@ jobs:
     needs: test
     strategy:
       matrix:
-        os: [macos-14, macos-13]   # Apple silicon, Intel
+        os: [macos-14]   # Apple silicon (GitHub's Intel macOS runners are being retired)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
