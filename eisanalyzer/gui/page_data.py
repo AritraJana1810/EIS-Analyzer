@@ -71,12 +71,31 @@ class DataPage(Page):
 
         for card in (self.nyq, self.bode):
             card.info_provider = st.info
-        self.nyq.data_provider = lambda: {"Spectra (long format)": spectra_long(st.selected),
-                                          "Nyquist (wide)": spectra_wide(st.selected, "nyquist")}
-        self.bode.data_provider = lambda: {"Spectra (long format)": spectra_long(st.selected),
-                                           "Bode (wide)": spectra_wide(st.selected, "bode")}
+        self.nyq.data_provider = lambda: self._frames("nyq")
+        self.bode.data_provider = lambda: self._frames("bode")
 
         # ---------------- inspector
+        self.section("Plots")
+        self.inspector.addWidget(label("Left plot", "secondary"))
+        self.nyq_mode = QComboBox()
+        self.nyq_mode.addItem("Nyquist impedance  (−Z″ vs Z′)", "Z")
+        self.nyq_mode.addItem("Nyquist admittance  (Y″ vs Y′)", "Y")
+        self.inspector.addWidget(self.nyq_mode)
+        self.inspector.addWidget(label("Right plot", "secondary"))
+        self.bode_mode = QComboBox()
+        self.bode_mode.addItem("Bode impedance  (|Z|, phase vs f)", "Z")
+        self.bode_mode.addItem("Bode admittance  (|Y|, phase vs f)", "Y")
+        self.bode_mode.addItem("Black impedance  (|Z| vs phase)", "black")
+        self.inspector.addWidget(self.bode_mode)
+        self.sw_overlay = Switch("Compare WE, CE and Cell (current spectrum)", False)
+        self.sw_overlay.setToolTip("Overlays all impedance channels recorded in the file for the spectrum selected "
+                                   "in the sidebar (3-electrode cells: Z_cell = Z_WE + Z_CE).")
+        self.inspector.addWidget(self.sw_overlay)
+        for w in (self.nyq_mode, self.bode_mode):
+            w.currentIndexChanged.connect(self.redraw)
+        self.sw_overlay.toggled.connect(self.redraw)
+        st.currentChanged.connect(lambda: self.sw_overlay.isChecked() and self.redraw())
+
         self.section("Display")
         self.inspector.addWidget(label("Colour spectra by", "secondary"))
         self.color_by = QComboBox()
@@ -147,44 +166,132 @@ class DataPage(Page):
     def color_key(self):
         return self.color_by.currentData() or "spectrum #"
 
+    # ------------------------------------------------------------------
+    CH_STYLE = {"WE (Ewe/I)": ("#007AFF", "-"), "CE (Ece/I)": ("#34C759", "--"), "Cell (WE-CE)": ("#AF52DE", ":")}
+
+    def _curves(self):
+        """List of (label, colour, linestyle, freq, Z) to draw."""
+        st = self.state
+        if self.sw_overlay.isChecked() and st.current is not None and st.ef is not None:
+            out = []
+            for ch in st.ef.available_channels():
+                sp = eio.split_spectra(st.ef, ch, st.split_method)
+                s = next((x for x in sp if x.index == st.current.index), None)
+                if s is None:
+                    continue
+                s = eio.trim_spectrum(s, st.fmin, st.fmax, st.drop_inductive)
+                c, ls = self.CH_STYLE.get(ch, ("#8E8E93", "-"))
+                out.append((f"#{s.index} {ch}", c, ls, s.freq, s.Z))
+            return out, None, None
+        sp = st.selected
+        cols, vals, rng = spectrum_colors(sp, self.color_key())
+        return [(f"#{s.index}", c, "-", s.freq, s.Z) for s, c in zip(sp, cols)], vals, rng
+
+    @staticmethod
+    def _nyq_xy(Z, mode):
+        if mode == "Y":
+            Y = eio.admittance(Z)
+            return Y.real, Y.imag
+        return Z.real, -Z.imag
+
+    @staticmethod
+    def _bode_xy(Z, mode):
+        if mode == "Y":
+            Y = eio.admittance(Z)
+            return np.abs(Y), np.degrees(np.angle(Y))
+        return np.abs(Z), -np.degrees(np.angle(Z))
+
     def redraw(self):
         st = self.state
-        sp = st.selected
-        if not sp:
+        curves, vals, rng = self._curves()
+        if not curves:
             self.nyq.placeholder("No spectra selected")
             self.bode.placeholder("")
             return
+        overlay = vals is None
         key = self.color_key()
-        cols, vals, rng = spectrum_colors(sp, key)
+        nm, bm = self.nyq_mode.currentData(), self.bode_mode.currentData()
+        n = len(curves)
         mk = "o" if self.sw_markers.isChecked() else None
-        ms = 3.2 if len(sp) > 20 else 4
-        lw = 0.9 if len(sp) > 20 else 1.4
+        ms = 3.2 if n > 20 else 4
+        lw = 0.9 if n > 20 else 1.4
         ax = self.nyq.new()
         xs, ys, labs = [], [], []
-        for s, c in zip(sp, cols):
-            ax.plot(s.Z.real, -s.Z.imag, marker=mk, ms=ms, lw=lw, color=c, label=f"#{s.index}")
-            xs += list(s.Z.real)
-            ys += list(-s.Z.imag)
-            labs += [f"#{s.index} · f = {f:.4g} Hz\nZ′ = {z.real:.4g} Ω\n−Z″ = {-z.imag:.4g} Ω" for f, z in zip(s.freq, s.Z)]
-        ax.set_xlabel("Z′ (Ω)")
-        ax.set_ylabel("−Z″ (Ω)")
+        unit = "S" if nm == "Y" else "Ω"
+        for lab, c, ls, f, Z in curves:
+            x, y = self._nyq_xy(Z, nm)
+            ax.plot(x, y, marker=mk, ms=ms, lw=lw, color=c, ls=ls, label=lab)
+            xs += list(x)
+            ys += list(y)
+            q = "Y" if nm == "Y" else "Z"
+            labs += [f"{lab} · f = {fi:.4g} Hz\n{q}′ = {xi:.4g} {unit}\n{'' if nm == 'Y' else '−'}{q}″ = {yi:.4g} {unit}"
+                     for fi, xi, yi in zip(f, x, y)]
+        ax.set_xlabel("Y′ (S)" if nm == "Y" else "Z′ (Ω)")
+        ax.set_ylabel("Y″ (S)" if nm == "Y" else "−Z″ (Ω)")
         if self.sw_equal.isChecked():
             ax.set_aspect("equal", adjustable="datalim")
-        if len(sp) > 1:
+        if not overlay and n > 1:
             add_colorbar(self.nyq.fig, ax, key, rng)
-        if self.sw_legend.isChecked() and 1 < len(sp) <= 12:
-            ax.legend(ncol=2)
+        if overlay or (self.sw_legend.isChecked() and 1 < n <= 12):
+            ax.legend(ncol=1 if overlay else 2)
         self.nyq.add_hover(ax, xs, ys, labs)
+        self.nyq.setTitle("Nyquist admittance" if nm == "Y" else "Nyquist impedance")
         self.nyq.draw()
 
-        a1, a2 = self.bode.new(2, 1, sharex=True)
-        for s, c in zip(sp, cols):
-            a1.loglog(s.freq, np.abs(s.Z), marker=mk, ms=ms * 0.85, lw=lw, color=c)
-            a2.semilogx(s.freq, -np.degrees(np.angle(s.Z)), marker=mk, ms=ms * 0.85, lw=lw, color=c)
-        a1.set_ylabel("|Z| (Ω)")
-        a2.set_ylabel("−phase (°)")
-        a2.set_xlabel("f (Hz)")
+        if bm == "black":
+            ax = self.bode.new()
+            for lab, c, ls, f, Z in curves:
+                ax.semilogy(-np.degrees(np.angle(Z)), np.abs(Z), marker=mk, ms=ms * 0.85, lw=lw, color=c, ls=ls,
+                            label=lab)
+            ax.set_xlabel("−phase(Z) (°)")
+            ax.set_ylabel("|Z| (Ω)")
+            if overlay:
+                ax.legend()
+            self.bode.setTitle("Black impedance")
+        else:
+            a1, a2 = self.bode.new(2, 1, sharex=True)
+            for lab, c, ls, f, Z in curves:
+                mag, ph = self._bode_xy(Z, bm)
+                a1.loglog(f, mag, marker=mk, ms=ms * 0.85, lw=lw, color=c, ls=ls, label=lab)
+                a2.semilogx(f, ph, marker=mk, ms=ms * 0.85, lw=lw, color=c, ls=ls)
+            a1.set_ylabel("|Y| (S)" if bm == "Y" else "|Z| (Ω)")
+            a2.set_ylabel("phase(Y) (°)" if bm == "Y" else "−phase(Z) (°)")
+            a2.set_xlabel("f (Hz)")
+            if overlay:
+                a1.legend()
+            self.bode.setTitle("Bode admittance" if bm == "Y" else "Bode impedance")
         self.bode.draw()
+
+    def _frames(self, which):
+        """Exactly what is plotted, as a long table (one row per point) plus the
+        spectrum metadata."""
+        curves, _, _ = self._curves()
+        if not curves:
+            return {}
+        rows = []
+        nm, bm = self.nyq_mode.currentData(), self.bode_mode.currentData()
+        for lab, c, ls, f, Z in curves:
+            d = pd.DataFrame({"curve": lab, "freq (Hz)": f})
+            if which == "nyq":
+                x, y = self._nyq_xy(Z, nm)
+                if nm == "Y":
+                    d["Y' (S)"], d["Y'' (S)"] = x, y
+                else:
+                    d["Z' (Ohm)"], d["-Z'' (Ohm)"] = x, y
+            elif bm == "black":
+                d["-phase(Z) (deg)"], d["|Z| (Ohm)"] = -np.degrees(np.angle(Z)), np.abs(Z)
+            else:
+                mag, ph = self._bode_xy(Z, bm)
+                if bm == "Y":
+                    d["|Y| (S)"], d["phase(Y) (deg)"] = mag, ph
+                else:
+                    d["|Z| (Ohm)"], d["-phase(Z) (deg)"] = mag, ph
+            rows.append(d)
+        title = self.nyq.title_label.text() if which == "nyq" else self.bode.title_label.text()
+        out = {title: pd.concat(rows, ignore_index=True)}
+        if not self.sw_overlay.isChecked():
+            out["Spectrum metadata"] = eio.spectra_table(self.state.selected)
+        return out
 
     def export_spectra(self):
         st = self.state

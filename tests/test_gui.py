@@ -62,6 +62,30 @@ def test_gui_end_to_end(tmp_path):
     w.drt_page.compute_all()
     _wait(app)
     assert len(w.state.drt_batch[w.state.key()]["results"]) == 5
+    # data page: admittance / Black / channel overlay
+    dp = w.data_page
+    dp.sw_overlay.setChecked(True)
+    for nm in range(dp.nyq_mode.count()):
+        for bm in range(dp.bode_mode.count()):
+            dp.nyq_mode.setCurrentIndex(nm)
+            dp.bode_mode.setCurrentIndex(bm)
+            app.processEvents()
+            fr = dp._frames("nyq")
+            assert len(next(iter(fr.values()))) == 3 * len(w.state.current.freq)  # WE, CE, Cell
+    dp.sw_overlay.setChecked(False)
+    # cycling page: every plot type exports exactly its columns
+    cp = w.cycling_page
+    for k in cp.sw_e.values():
+        k.setChecked(k.isEnabled())
+    for i in range(cp.kind.count()):
+        cp.kind.setCurrentIndex(i)
+        app.processEvents()
+        df = next(iter(cp._frames().values()))
+        assert len(df) == 7828
+        if cp.kind.currentData() in ("E_t", "EI_t", "E_Q"):
+            assert {"E WE (V)", "E CE (V)", "E Cell = Ewe-Ece (V)"} <= set(df.columns)
+        if cp.kind.currentData() in ("I_t", "EI_t"):
+            assert "I (mA)" in df.columns
     for mode in ("dark", "light", "system"):
         w._apply_appearance(mode)
     for card in (w.data_page.nyq, w.kk_page.trend, w.fit_page.trends, w.fit_page.sug_plot, w.drt_page.overlay):

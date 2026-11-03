@@ -19,6 +19,7 @@ from .page_data import DataPage, spectra_long
 from .page_drt import DRTPage
 from .page_fit import FitPage
 from .page_kk import KKPage
+from .page_cycling import CyclingPage
 from .state import CHANNEL_SHORT, AppState, Task, run_task
 from .widgets import SegmentedControl, Switch, button, icon, label, primary_button, section_header
 
@@ -363,8 +364,8 @@ class MainWindow(QMainWindow):
         sp = QWidget()
         sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(sp)
-        self.nav = SegmentedControl(["Data", "KK Test", "Circuit Fit", "DRT"])
-        self.nav.setMinimumWidth(420)
+        self.nav = SegmentedControl(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT"])
+        self.nav.setMinimumWidth(500)
         tb.addWidget(self.nav)
         sp2 = QWidget()
         sp2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -387,10 +388,11 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.empty = EmptyState(self)
         self.data_page = DataPage(self.state)
+        self.cycling_page = CyclingPage(self.state, self.show_status)
         self.kk_page = KKPage(self.state, self.show_status)
         self.fit_page = FitPage(self.state, self.show_status)
         self.drt_page = DRTPage(self.state, self.show_status)
-        self.pages = [self.data_page, self.kk_page, self.fit_page, self.drt_page]
+        self.pages = [self.data_page, self.cycling_page, self.kk_page, self.fit_page, self.drt_page]
         self.stack.addWidget(self.empty)
         for p in self.pages:
             self.stack.addWidget(p)
@@ -433,7 +435,7 @@ class MainWindow(QMainWindow):
         q.triggered.connect(self.close)
         fm.addAction(q)
         vm = mb.addMenu("&View")
-        for i, n in enumerate(["Data", "KK Test", "Circuit Fit", "DRT"]):
+        for i, n in enumerate(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT"]):
             a = QAction(n, self)
             a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
             a.triggered.connect(lambda _=False, i=i: self.nav.setCurrentIndex(i))
@@ -543,10 +545,9 @@ class MainWindow(QMainWindow):
                 self.show_status(f"Loaded {', '.join(n for n, _, _ in out)} · {len(self.state.spectra_all)} spectra")
                 no_eis = [n for n, ef, _ in out if not ef.available_channels()]
                 if no_eis:
-                    QMessageBox.information(self, "No impedance data",
-                                            "These files contain no impedance (EIS) data and cannot be analysed here:\n\n"
-                                            + "\n".join(f"• {n}  ({self.state.files[n].technique or 'unknown technique'})"
-                                                         for n in no_eis))
+                    self.nav.setCurrentIndex(1)
+                    self.show_status("No impedance data in " + ", ".join(no_eis)
+                                     + " — showing voltage / current / capacity (Cycling).")
             if errs:
                 QMessageBox.warning(self, "Could not open", "\n\n".join(errs))
 
@@ -577,6 +578,8 @@ class MainWindow(QMainWindow):
         for k, v in cur.items():
             if k != "Data":
                 sheets[f"Fit current {k}"] = v
+        for k, v in self.cycling_page._frames().items():
+            sheets[f"Cycling {k}"] = v
         for k, v in self.kk_page._frames_batch().items():
             sheets[k] = v
         for k, v in self.drt_page._frames_batch().items():

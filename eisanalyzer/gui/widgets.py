@@ -82,6 +82,9 @@ class Switch(QAbstractButton):
 
     def paintEvent(self, _):
         t = theme.current()
+        if self._anim.state() != QPropertyAnimation.Running:
+            # state may have been changed with signals blocked (no animation)
+            self._offset = 1.0 if self.isChecked() else 0.0
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         h = 20

@@ -457,3 +457,80 @@ def spectra_table(spectra: list[Spectrum]) -> pd.DataFrame:
         r["f_min (Hz)"] = float(s.freq.min())
         rows.append(r)
     return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# Time-domain data (voltage, current, capacity)
+# --------------------------------------------------------------------------
+
+def _to_mA(v, unit):
+    return v * 1e3 if unit == "A" else v
+
+
+def _to_mAh(v, unit):
+    if unit == "C":
+        return v / 3.6
+    if unit in ("A·h", "A.h", "Ah"):
+        return v * 1e3
+    return v  # mA·h
+
+
+def time_series(f: EISFile) -> pd.DataFrame:
+    """All rows of a file as a tidy time series.
+
+    Columns (when available):
+      t_s, E_WE_V, E_CE_V, E_Cell_V (= E_WE - E_CE), I_mA,
+      Q_int_mAh   cumulative trapezoidal integral of I dt (always computed),
+      Q_file_mAh  EC-Lab's (Q-Qo) converted to mA h,
+      Q_half_mAh  |charge| within each half cycle: EC-Lab's 'Q charge or
+                  discharge' if recorded, otherwise the integral of I dt
+                  restarted at every change of 'half cycle',
+      is_eis      row belongs to an impedance measurement (freq > 0),
+      plus the EC-Lab counters (cycle number, half cycle, z cycle, Ns).
+    """
+    d, u = f.data, f.units
+    out = pd.DataFrame(index=d.index)
+    if "time" not in d:
+        raise KeyError(f"{f.name}: no time column")
+    t = d["time"].to_numpy(float)
+    out["t_s"] = t
+    ewe = _first_present(d, ["Ewe", "<Ewe>"])
+    ece = _first_present(d, ["Ece", "<Ece>"])
+    cur = _first_present(d, ["I", "<I>"])
+    if ewe:
+        out["E_WE_V"] = d[ewe].to_numpy(float)
+    if ece:
+        out["E_CE_V"] = d[ece].to_numpy(float)
+    if ewe and ece:
+        out["E_Cell_V"] = out["E_WE_V"] - out["E_CE_V"]
+    if cur:
+        i = _to_mA(d[cur].to_numpy(float), u.get(cur))
+        out["I_mA"] = i
+        dq = np.r_[0.0, 0.5 * (i[1:] + i[:-1]) * np.diff(t)] / 3600.0
+        dq[~np.isfinite(dq)] = 0.0
+        out["Q_int_mAh"] = np.cumsum(dq)
+        if "Q charge or discharge" in d:
+            # Column ID 211 is stored in mA h (galvani: 'Q charge/discharge/mA.h'); yadg 7.0.1
+            # labels it 'C', but the values equal the integral of I dt in mA h (ratio 1.0000,
+            # verified in tests), so the unit label is ignored here.
+            out["Q_half_mAh"] = np.abs(d["Q charge or discharge"].to_numpy(float))
+        elif "half cycle" in d:
+            hc = d["half cycle"].to_numpy()
+            seg = np.r_[0, np.cumsum(hc[1:] != hc[:-1])]
+            qh = np.zeros(len(t))
+            for sgm in np.unique(seg):
+                m = np.where(seg == sgm)[0]
+                qh[m] = np.abs(np.cumsum(np.r_[0.0, dq[m[1:]]]))
+            out["Q_half_mAh"] = qh
+    if "(Q-Qo)" in d:
+        out["Q_file_mAh"] = _to_mAh(d["(Q-Qo)"].to_numpy(float), u.get("(Q-Qo)"))
+    out["is_eis"] = (d["freq"].to_numpy(float) > 0) if "freq" in d else False
+    for c in COUNTER_COLUMNS:
+        if c in d:
+            out[c] = d[c].to_numpy()
+    return out.reset_index(drop=True)
+
+
+def admittance(Z):
+    """Y = 1/Z (S)."""
+    return 1.0 / np.asarray(Z, complex)

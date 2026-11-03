@@ -201,3 +201,39 @@ def test_harmonics_and_plausibility_checks():
     assert len(t.extra["NSR Ewe"]) == len(t.freq)
     short = io.split_spectra(io.load_file(HC["NVP_HC_PF6inG2_FEC_Run1_C06"]), "WE (Ewe/I)")[0]
     assert any("short" in w for w in io.spectrum_warnings(short))
+
+
+def test_time_series_capacity_matches_eclab():
+    """Computed ∫I dt must agree with EC-Lab's own charge counters."""
+    path = os.path.join(DATA, "20260625_LCO_SiGr_FEC_25degC_Formation_1_C05.mpr")
+    if not os.path.exists(path):
+        pytest.skip("Si-Gr sample data not present")
+    ts = io.time_series(io.load_file(path))
+    # cumulative: vs (Q-Qo) (mA h); limited by the 30 s sampling of the record
+    span = np.ptp(ts["Q_file_mAh"])
+    assert np.max(np.abs((ts["Q_int_mAh"] - ts["Q_int_mAh"][0]) - (ts["Q_file_mAh"] - ts["Q_file_mAh"][0]))) < 0.01 * span
+    # EC-Lab's per-half-cycle charge equals our own integral restarted at each half cycle
+    f = io.load_file(path)
+    hc = f.data["half cycle"].to_numpy()
+    dq = np.r_[0, np.diff(ts["Q_int_mAh"])]
+    seg = np.r_[0, np.cumsum(hc[1:] != hc[:-1])]
+    qh = np.zeros(len(dq))
+    for s in np.unique(seg):
+        m = np.where(seg == s)[0]
+        qh[m] = np.abs(np.cumsum(np.r_[0, dq[m[1:]]]))
+    big = ts["Q_half_mAh"] > 0.05 * ts["Q_half_mAh"].max()
+    assert np.allclose(np.median(ts["Q_half_mAh"][big] / qh[big]), 1.0, atol=0.01)
+
+
+def test_time_series_cell_voltage_and_units(tmp_path):
+    p = os.path.join(DATA, "20261003_Graphite_LCO_DEIS_Post_Formation_LiRef_02_MB_C05.mpr")
+    if not os.path.exists(p):
+        pytest.skip("sample data not present")
+    ts = io.time_series(io.load_file(p))
+    np.testing.assert_allclose(ts["E_Cell_V"], ts["E_WE_V"] - ts["E_CE_V"])
+    assert {"t_s", "I_mA", "Q_int_mAh", "is_eis"} <= set(ts.columns)
+
+
+def test_admittance():
+    Z = np.array([2 - 1j, 10 + 0j])
+    np.testing.assert_allclose(io.admittance(Z), [1 / (2 - 1j), 0.1])
