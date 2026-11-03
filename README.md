@@ -3,6 +3,12 @@
 A desktop application for BioLogic EC-Lab impedance data. It does five things:
 
 * **Data:** opens `.mpr` files directly (also `.mpt` and 3-column CSV). It splits DEIS, looped GEIS/PEIS and Modulo Bat runs into individual spectra. You can show one cycle, a list (`1,3,7`), a range (`10-20`), every n-th (`1-179:10`) or all cycles, selected by spectrum #, EC-Lab cycle number, half cycle or z cycle. You choose the WE, CE or full-cell channel.
+* **Cycling:** for every file, including CV/GCPL runs without EIS:
+  * voltage vs time, current vs time, voltage & current vs time;
+  * voltage vs capacity and capacity vs time;
+  * for the WE, the CE and the full cell (Ewe − Ece);
+  * cycle filter and colouring, and optional specific capacity (mA h g⁻¹).
+* **Impedance views:** Nyquist and Bode for impedance *or* admittance, plus Black plots, for the WE, CE or full-cell channel. You can also overlay all three channels for one spectrum.
 * **KK Test:** a Lin-KK Kramers–Kronig validation of one spectrum or all of them, with residual plots, a residual map, and a one-click filter to the frequency window that passes.
 * **Circuit Fit:** fits circuits you type yourself, e.g. `R0-p(R1,CPE1)-p(R2,CPE2)-Wo1`, and shows the **NRMSE for every fit**.
   * **Batch fit** all selected spectra, then show parameter trends against spectrum #, potential, time or charge.

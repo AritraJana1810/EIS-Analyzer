@@ -20,6 +20,14 @@
 * **Harmonic analysis.** If EC-Lab recorded it, THD, NSD and NSR (in %) for Ewe and I are shown alongside the KK test. High THD means a non-linear response; high NSR means a noise-dominated measurement.
 * **Charge passed** is computed by the trapezoidal integral of ⟨I⟩ over time across the whole file, in mA h.
 
+### 1b. Time-domain data and capacity
+* **Voltages:** E<sub>WE</sub> (Ewe), E<sub>CE</sub> (Ece) and E<sub>cell</sub> = Ewe − Ece, as recorded by EC-Lab.
+* **Capacity**, in one of three forms:
+  * Cumulative ∫ I dt (trapezoidal). It agrees with EC-Lab's (Q − Qo) within the 30 s sampling, for Modulo Bat and CV files.
+  * EC-Lab's (Q − Qo). Note that looped GEIS resets it.
+  * Per half cycle. This is EC-Lab's "Q charge or discharge" column, which is stored in mA·h (yadg 7.0.1 labels it C). Its values equal ∫ |I| dt restarted at every half cycle (verified in `tests/test_io.py`).
+* **Admittance:** Y = 1/Z. Nyquist admittance plots Y″ against Y′. Bode admittance plots |Y| and phase(Y) = −phase(Z). The Black plot shows |Z| against −phase(Z).
+
 ### 2. Kramers–Kronig validation (Lin-KK)
 * **Model.** The spectrum is fitted with a model that obeys the Kramers–Kronig relations by construction:
 
