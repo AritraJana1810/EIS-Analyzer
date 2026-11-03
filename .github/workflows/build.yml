@@ -1,10 +1,16 @@
 # Builds stand-alone Windows and macOS applications on GitHub's servers.
 #  * Actions tab -> "Build apps" -> "Run workflow": builds and offers the files as run artifacts.
-#  * Pushing a version tag (git tag v0.1.0 && git push origin v0.1.0) additionally
-#    publishes them on the repository's Releases page for anyone to download.
+#  * To PUBLISH a version: "Run workflow" and type a version such as v0.1.0 in
+#    "release". The installer, portable zip and macOS .dmg then appear as direct
+#    downloads on the repository's Releases page (pushing a v* tag also works).
 name: Build apps
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish as release (e.g. v0.1.0). Leave empty to only build."
+        required: false
+        default: ""
   push:
     tags: ["v*"]
 permissions:
@@ -66,13 +72,22 @@ jobs:
           name: EIS-Analyzer-macOS-${{ runner.arch }}
           path: dist/*.dmg
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with: {path: artifacts}
+      - run: find artifacts -type f -exec ls -la {} \;
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: EIS Analyzer ${{ inputs.release || github.ref_name }}
           files: artifacts/**/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          body: |
+            **Windows:** download `EIS-Analyzer-Setup.exe` and run it (or unzip `EIS-Analyzer-Windows-portable.zip` and start `EIS Analyzer.exe`).
+            **macOS (Apple silicon):** download the `.dmg`, open it and drag the app to Applications.
+            No Python needed. The app is not code-signed: on Windows click *More info → Run anyway*; on macOS right-click → *Open* the first time.
