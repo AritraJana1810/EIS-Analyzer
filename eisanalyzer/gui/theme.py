@@ -62,6 +62,11 @@ def base_point_size() -> float:
     return 13.0 if sys.platform == "darwin" else 9.5
 
 
+def _check_path() -> str:
+    import os
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "check.png").replace("\\", "/")
+
+
 def stylesheet(t: dict) -> str:
     fam = ui_font_family()
     mono = mono_font_family()
@@ -96,6 +101,10 @@ QListWidget {{ background: transparent; border: none; outline: 0; }}
 QListWidget::item {{ padding: 4px 6px; border-radius: 6px; margin: 1px 0px; }}
 QListWidget::item:selected {{ background: {t['selection']}; color: {t['selection_text']}; }}
 QListWidget::item:hover:!selected {{ background: {t['seg_bg']}; }}
+QListWidget::indicator, QTableWidget::indicator {{ width: 14px; height: 14px; border-radius: 4px;
+        border: 1.5px solid {t['control_border']}; background: {t['control']}; }}
+QListWidget::indicator:checked, QTableWidget::indicator:checked {{ background: {t['accent']}; border-color: {t['accent']};
+        image: url("{_check_path()}"); }}
 
 /* ---------- cards ---------- */
 QFrame#card {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 12px; }}

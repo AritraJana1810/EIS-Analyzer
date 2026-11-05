@@ -109,6 +109,9 @@ class AppState(QObject):
         self.drt_batch: dict = {}
         self._split_cache: dict = {}
         self.selection_error = ""
+        self.areas: dict[str, float] = {}     # electrode area (cm2) per file
+        self.masses: dict[str, float] = {}    # active mass (mg) per file
+        self.raw: dict[str, bytes] = {}       # original file bytes (for projects)
 
     # ------------------------------------------------------------------
     @property
@@ -118,15 +121,26 @@ class AppState(QObject):
     def key(self):
         return (self.active, self.channel)
 
-    def add_file(self, name, ef, path=""):
+    def add_file(self, name, ef, path="", raw=None):
         self.files[name] = ef
         self.paths[name] = path
+        if raw is None and path:
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                raw = None
+        if raw is not None:
+            self.raw[name] = raw
         self.filesChanged.emit()
         self.set_active(name)
 
     def remove_file(self, name):
         self.files.pop(name, None)
         self.paths.pop(name, None)
+        self.raw.pop(name, None)
+        self.areas.pop(name, None)
+        self.masses.pop(name, None)
         self._split_cache = {k: v for k, v in self._split_cache.items() if k[0] != name}
         for d in (self.fit_batch, self.drt_batch):
             for k in [k for k in d if k[0] == name]:
@@ -168,6 +182,11 @@ class AppState(QObject):
             self.selection_error = str(e)
             sel = []
         sel = [eio.trim_spectrum(s, self.fmin, self.fmax, self.drop_inductive) for s in sel]
+        from . import units
+        area = self.areas.get(self.active)
+        units.AREA = area
+        if area:
+            sel = [s.copy_with(s.freq, s.Z * area, slice(None)) for s in sel]
         self.selected = [s for s in sel if len(s.freq) >= 5]
         cur_idx = self.current.index if self.current is not None else None
         self.current = next((s for s in self.selected if s.index == cur_idx), self.selected[0] if self.selected else None)
@@ -196,4 +215,23 @@ class AppState(QObject):
         ef = self.ef
         if ef is not None:
             d["technique"] = ef.technique
+        a = self.areas.get(self.active)
+        d["electrode area (cm2)"] = a if a else "not set (impedance in Ohm)"
+        if a:
+            d["impedance normalisation"] = "Z x area (Ohm cm2); capacitances per cm2"
         return d
+
+    def spectra_for(self, name, channel, text="1", by="index"):
+        """Selected, filtered and area-normalised spectra of any loaded file."""
+        ef = self.files.get(name)
+        if ef is None or channel not in ef.available_channels():
+            return []
+        ck = (name, channel, self.split_method)
+        if ck not in self._split_cache:
+            self._split_cache[ck] = eio.split_spectra(ef, channel, self.split_method)
+        sp = eio.select_spectra(self._split_cache[ck], text, by=by)
+        sp = [eio.trim_spectrum(s, self.fmin, self.fmax, self.drop_inductive) for s in sp]
+        a = self.areas.get(name)
+        if a:
+            sp = [s.copy_with(s.freq, s.Z * a, slice(None)) for s in sp]
+        return [s for s in sp if len(s.freq) >= 5]

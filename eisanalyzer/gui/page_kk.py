@@ -149,6 +149,18 @@ class KKPage(Page):
         st.spectraChanged.connect(self.on_spectra)
 
     # ------------------------------------------------------------------
+    def settings(self):
+        return {"fit_type": self.fit_type.currentIndex(), "cap": self.sw_cap.isChecked(), "c": self.c.value(),
+                "maxM": self.maxM.value(), "thr": self.thr.value()}
+
+    def apply_settings(self, s):
+        self.fit_type.setCurrentIndex(s.get("fit_type", 0))
+        self.sw_cap.setChecked(s.get("cap", True))
+        self.c.setValue(s.get("c", 0.85))
+        self.maxM.setValue(s.get("maxM", 50))
+        self.thr.setValue(s.get("thr", 1.0))
+        self.redraw()
+
     def _kw(self):
         return dict(c=self.c.value(), max_M=self.maxM.value(), fit_type=self.fit_type.currentData(),
                     add_cap=self.sw_cap.isChecked())

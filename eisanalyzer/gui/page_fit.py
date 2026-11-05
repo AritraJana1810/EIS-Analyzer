@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialo
                                QVBoxLayout, QWidget)
 
 from ..circuits import ELEMENT_HELP, ELEMENTS, PRESETS, Circuit, CircuitSyntaxError
-from ..export import write_excel
+from .units import write_excel
 from ..fitting import fit_circuit, fit_many
 from ..smart import suggest_circuits
 from .common import Page, fmt
@@ -187,6 +187,22 @@ class FitPage(Page):
         lk.clicked.connect(lambda: ElementDialog(self).exec())
         row.addWidget(lk)
         self.inspector.addLayout(row)
+        self.inspector.addWidget(label("My circuits", "secondary"))
+        self.lib_combo = QComboBox()
+        self.inspector.addWidget(self.lib_combo)
+        lrow = QHBoxLayout()
+        for txt, fn, tip in (("Save", self.lib_save, "Save the current circuit with its initial values and bounds"),
+                             ("Delete", self.lib_delete, "Remove the selected circuit from the library"),
+                             ("Import…", self.lib_import, "Add circuits from a library file (.json)"),
+                             ("Export…", self.lib_export, "Save the whole library to a file to share it")):
+            b = link_button(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            lrow.addWidget(b)
+        lrow.addStretch(1)
+        self.inspector.addLayout(lrow)
+        self.lib_combo.activated.connect(self.lib_load)
+        self._lib_refresh()
         self.btn_smart = button("✦  Suggest Circuits…", None)
         self.btn_smart.setToolTip("Propose candidate circuits from the DRT and the low-frequency behaviour, fit them "
                                   "all and rank them by the Bayesian information criterion.")
@@ -314,13 +330,16 @@ class FitPage(Page):
         for i, prm in enumerate(c.params):
             it = QTableWidgetItem(prm.name)
             it.setFlags(Qt.ItemIsEnabled)
-            it.setToolTip(f"{prm.name}  [{prm.unit}]")
+            from ..circuits import area_unit
+            from . import units as _u
+            unit = area_unit(prm.unit) if _u.AREA else prm.unit
+            it.setToolTip(f"{prm.name}  [{unit}]")
             self.ptable.setItem(i, 0, it)
             self.ptable.setItem(i, 1, QTableWidgetItem(prm.unit))
             for j, v in ((2, p0[i]), (3, lo[i]), (4, hi[i])):
                 vi = QTableWidgetItem(f"{v:.4g}")
                 vi.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                vi.setToolTip(prm.unit)
+                vi.setToolTip(unit)
                 self.ptable.setItem(i, j, vi)
             ck = QTableWidgetItem()
             ck.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
@@ -433,6 +452,113 @@ class FitPage(Page):
             self.view_switch.setCurrentIndex(2)
             self.redraw()
         run_task(task, done, self._error, prog)
+
+    # ------------------------------------------------------------------ circuit library
+    def _lib(self):
+        from PySide6.QtCore import QSettings
+        from .. import library
+        txt = QSettings("EISAnalyzer", "EISAnalyzer").value("circuit_library", "")
+        try:
+            return library.loads(txt) if txt else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _lib_store(self, entries):
+        from PySide6.QtCore import QSettings
+        from .. import library
+        QSettings("EISAnalyzer", "EISAnalyzer").setValue("circuit_library", library.dumps(entries))
+        self._lib_refresh()
+
+    def _lib_refresh(self):
+        self.lib_combo.blockSignals(True)
+        self.lib_combo.clear()
+        lib = self._lib()
+        self.lib_combo.addItem("Saved circuits…" if lib else "(library empty — click Save)", None)
+        for e in lib:
+            self.lib_combo.addItem(f"{e['name']}   ·   {e['circuit']}", e["name"])
+        self.lib_combo.blockSignals(False)
+
+    def lib_save(self):
+        from PySide6.QtWidgets import QInputDialog
+        if self.circ is None:
+            return
+        try:
+            p0, lo, hi, fx = self.read_params()
+        except ValueError as e:
+            QMessageBox.warning(self, "Parameters", str(e))
+            return
+        name, ok = QInputDialog.getText(self, "Save circuit", "Name:", text=self.circ.text)
+        if not ok or not name.strip():
+            return
+        from .. import library
+        entry = {"name": name.strip(), "circuit": self.circ.text, "p0": list(p0), "lower": list(lo),
+                 "upper": list(hi), "fixed": [bool(x) for x in fx]}
+        self._lib_store(library.merge(self._lib(), [entry]))
+        self.status(f"Saved “{name.strip()}” to your circuit library")
+
+    def lib_load(self, i):
+        name = self.lib_combo.itemData(i)
+        e = next((x for x in self._lib() if x["name"] == name), None)
+        if e is None:
+            return
+        self.circuit_edit.setText(e["circuit"])
+        if "p0" in e:
+            n = len(self.circ.params)
+            self.fill_params(e["p0"], e.get("lower", [1e-12] * n), e.get("upper", [1e12] * n),
+                             e.get("fixed", [False] * n))
+        self.redraw()
+
+    def lib_delete(self):
+        name = self.lib_combo.currentData()
+        if name is None:
+            return
+        self._lib_store([e for e in self._lib() if e["name"] != name])
+
+    def lib_import(self):
+        from .. import library
+        fn, _ = QFileDialog.getOpenFileName(self, "Import circuits", "", "Circuit library (*.json)")
+        if not fn:
+            return
+        try:
+            with open(fn, encoding="utf-8") as fh:
+                new = library.loads(fh.read())
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Import failed", str(e))
+            return
+        self._lib_store(library.merge(self._lib(), new))
+        self.status(f"Imported {len(new)} circuit(s)")
+
+    def lib_export(self):
+        from .. import library
+        lib = self._lib()
+        if not lib:
+            QMessageBox.information(self, "Library empty", "Save a circuit first.")
+            return
+        fn, _ = QFileDialog.getSaveFileName(self, "Export circuits", "circuits.json", "Circuit library (*.json)")
+        if fn:
+            with open(fn if fn.endswith(".json") else fn + ".json", "w", encoding="utf-8") as fh:
+                fh.write(library.dumps(lib))
+
+    # ------------------------------------------------------------------ project settings
+    def settings(self):
+        self._store_params()
+        return {"circuit": self.circuit_edit.text(),
+                "ptables": {k: [list(map(float, v[0])), list(map(float, v[1])), list(map(float, v[2])),
+                                [bool(x) for x in v[3]]] for k, v in self._ptables.items()},
+                "weighting": self.weighting.currentIndex(), "nnorm": self.nnorm.currentIndex(),
+                "seed": self.sw_seed.isChecked()}
+
+    def apply_settings(self, s):
+        import numpy as _np
+        self._ptables = {k: (_np.array(v[0]), _np.array(v[1]), _np.array(v[2]), _np.array(v[3], bool))
+                         for k, v in s.get("ptables", {}).items()}
+        self.weighting.setCurrentIndex(s.get("weighting", 0))
+        self.nnorm.setCurrentIndex(s.get("nnorm", 0))
+        self.sw_seed.setChecked(s.get("seed", True))
+        self.circ = None
+        self.circuit_edit.setText(s.get("circuit", self.circuit_edit.text()))
+        self._circuit_changed(self.circuit_edit.text())
+        self.fill_batch()
 
     # ------------------------------------------------------------------ smart mode
     def run_smart(self):
@@ -600,7 +726,9 @@ class FitPage(Page):
             else:
                 self.warn.hide()
             rel = np.where(r.values != 0, 100 * r.stderr / np.abs(r.values), np.nan)
-            units = {p.name: p.unit for p in Circuit(r.circuit).params}
+            from ..circuits import area_unit
+            from . import units as _u
+            units = {p.name: (area_unit(p.unit) if _u.AREA else p.unit) for p in Circuit(r.circuit).params}
             self.res_model.set_df(pd.DataFrame({"Parameter": r.names, "Unit": [units[n] for n in r.names],
                                                 "Value": r.values, "Std. error": r.stderr, "Rel. error (%)": rel,
                                                 "Fixed": r.fixed, "On bound": [n in r.at_bound for n in r.names]}))

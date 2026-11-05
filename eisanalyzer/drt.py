@@ -352,3 +352,49 @@ def compute_drt_batch(spectra, lam="mgcv", common_lambda=True, progress=None, **
         if progress:
             progress(i + 1, n)
     return out, None
+
+
+# --------------------------------------------------------------------------
+# Peak tracking across a series of DRTs (e.g. DEIS)
+# --------------------------------------------------------------------------
+
+def track_peaks(results, x=None, max_jump_decades: float = 0.35, prominence: float = 0.05,
+                min_area_frac: float = 0.03):
+    """Follow DRT peaks through a series of spectra.
+
+    Peaks of consecutive spectra are linked to an existing track when their
+    log10(tau) differs by less than ``max_jump_decades`` from that track's most
+    recent position (closest pairs first, each peak/track used once); unlinked
+    peaks start new tracks.  Tracks are numbered by increasing median tau.
+    Peaks holding less than ``min_area_frac`` of the spectrum's R_pol are
+    ignored (small edge artefacts at the ends of the measured tau range would
+    otherwise form spurious tracks).
+
+    Returns a long table: track, x, spectrum position, tau, f, gamma, area.
+    """
+    x = np.arange(len(results)) if x is None else np.asarray(x, float)
+    tracks = []          # list of dicts: last_logtau, rows
+    for n, r in enumerate(results):
+        pk = [p for p in r.peaks(prominence) if p["area_approx (Ohm)"] >= min_area_frac * r.R_pol]
+        lt = np.array([np.log10(p["tau_peak (s)"]) for p in pk])
+        pairs = sorted(((abs(lt[i] - tr["last"]), i, j) for i in range(len(pk))
+                        for j, tr in enumerate(tracks)), key=lambda z: z[0])
+        used_p, used_t = set(), set()
+        for d, i, j in pairs:
+            if d > max_jump_decades or i in used_p or j in used_t:
+                continue
+            used_p.add(i)
+            used_t.add(j)
+            tracks[j]["last"] = lt[i]
+            tracks[j]["rows"].append((n, pk[i]))
+        for i in range(len(pk)):
+            if i not in used_p:
+                tracks.append({"last": lt[i], "rows": [(n, pk[i])]})
+    order = sorted(range(len(tracks)), key=lambda j: np.median([np.log10(p["tau_peak (s)"])
+                                                                for _, p in tracks[j]["rows"]]))
+    rows = []
+    for new_id, j in enumerate(order, start=1):
+        for n, p in tracks[j]["rows"]:
+            rows.append({"track": new_id, "x": x[n], "spectrum position": n, **p})
+    import pandas as pd
+    return pd.DataFrame(rows)

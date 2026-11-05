@@ -54,3 +54,19 @@ def test_param_names_and_presets():
 def test_syntax_errors(bad):
     with pytest.raises(CircuitSyntaxError):
         Circuit(bad)
+
+
+def test_area_normalised_parameters_scale_correctly():
+    """Fitting Z*A must give R*A, C/A, Q/A, L*A, sigma*A and unchanged tau, a."""
+    from eisanalyzer.circuits import area_unit
+    from eisanalyzer.fitting import fit_circuit
+    c = Circuit("L0-R0-p(R1,CPE1)-p(R2,C2)-W1-Wo1")
+    p = np.array([1e-7, 2, 5, 1e-5, 0.85, 10, 1e-3, 3, 8, 20])
+    A = 1.54
+    Z = c.impedance(p, F) * A
+    expect = p * np.array([A, A, A, 1 / A, 1, A, 1 / A, A, A, 1])
+    _, lo, hi = c.default_guess(F, Z)
+    r = fit_circuit(c, F, Z, expect * 1.2, lo, hi)
+    np.testing.assert_allclose(r.values, expect, rtol=1e-4)
+    assert [area_unit(q.unit) for q in c.params] == ["H cm2", "Ohm cm2", "Ohm cm2", "F s^(a-1) cm-2", "-",
+                                                     "Ohm cm2", "F cm-2", "Ohm cm2 s^-1/2", "Ohm cm2", "s"]

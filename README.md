@@ -3,17 +3,29 @@
 A desktop application for BioLogic EC-Lab impedance data. It does five things:
 
 * **Data:** opens `.mpr` files directly (also `.mpt` and 3-column CSV). It splits DEIS, looped GEIS/PEIS and Modulo Bat runs into individual spectra. You can show one cycle, a list (`1,3,7`), a range (`10-20`), every n-th (`1-179:10`) or all cycles, selected by spectrum #, EC-Lab cycle number, half cycle or z cycle. You choose the WE, CE or full-cell channel.
-* **Cycling:** for every file, including CV/GCPL runs without EIS:
+* **Cycling:** for every file, including CV/GCPL runs without EIS. Four views:
+  * curves;
+  * **dQ/dV** (Savitzky–Golay);
+  * **cycle summary**: capacity, coulombic and energy efficiency, retention, hysteresis;
+  * **GITT** diffusion coefficients.
+
+  The curves view offers:
   * voltage vs time, current vs time, voltage & current vs time;
   * voltage vs capacity and capacity vs time;
   * for the WE, the CE and the full cell (Ewe − Ece);
   * cycle filter and colouring, and optional specific capacity (mA h g⁻¹).
 * **Impedance views:** Nyquist and Bode for impedance *or* admittance, plus Black plots, for the WE, CE or full-cell channel. You can also overlay all three channels for one spectrum.
+* **Electrode area:** enter it in the sidebar and everything is shown in Ω·cm², with fit parameters converted (C and Q per cm²).
+* **Compare:** overlay files, e.g. cells, temperatures or electrolytes, as Nyquist, Bode, DRT, voltage vs capacity, dQ/dV or cycle summary. You can rename each file's legend label.
+* **Projects:** File ▸ Save Project stores the data, settings and results in one `.eisproj` file that opens on any computer.
+* **Report:** a one-click PDF or Word report with figures, tables, settings and references.
+* **Batch processing:** File ▸ Batch Processing runs the KK test, fit, DRT and cycle summary on a whole folder and writes one Excel workbook.
+* **Circuit library:** save your own circuits with initial values and bounds, and import or export them to share.
 * **KK Test:** a Lin-KK Kramers–Kronig validation of one spectrum or all of them, with residual plots, a residual map, and a one-click filter to the frequency window that passes.
 * **Circuit Fit:** fits circuits you type yourself, e.g. `R0-p(R1,CPE1)-p(R2,CPE2)-Wo1`, and shows the **NRMSE for every fit**.
   * **Batch fit** all selected spectra, then show parameter trends against spectrum #, potential, time or charge.
   * **✦ Smart mode** proposes candidate circuits from the DRT and the low-frequency shape, fits them all and ranks them by BIC.
-* **DRT:** Tikhonov-regularised DRT with automatic λ (mGCV, rGCV, GCV, L-curve) or a manual λ, for one spectrum or a batch (overlay, map, trends).
+* **DRT:** peak tracking across DEIS series, plus Tikhonov-regularised DRT with automatic λ (mGCV, rGCV, GCV, L-curve) or a manual λ, for one spectrum or a batch (overlay, map, trends).
 * **Export:**
   * every plot can be saved as PNG/SVG/PDF/TIFF at 300 dpi, or as an **Excel workbook containing the plotted numbers**;
   * **File ▸ Export** writes every result of the session to one workbook.
@@ -68,7 +80,7 @@ The workflow runs the full test suite first and the self-test on every built pro
 ## For developers
 ```bash
 pip install -r requirements-dev.txt
-pytest -v                        # 73 tests
+pytest -v                        # 92 tests
 python -m eisanalyzer.gui        # run from source
 ```
 The tests compare the code against independent references:

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QF
 
 from .. import __version__
 from .. import io as eio
-from ..export import write_excel
+from .units import write_excel
 from . import theme
 from .common import dot_icon, spectrum_colors
 from .page_data import DataPage, spectra_long
@@ -20,10 +20,11 @@ from .page_drt import DRTPage
 from .page_fit import FitPage
 from .page_kk import KKPage
 from .page_cycling import CyclingPage
+from .page_compare import ComparePage
 from .state import CHANNEL_SHORT, AppState, Task, run_task
 from .widgets import SegmentedControl, Switch, button, icon, label, primary_button, section_header
 
-FILE_FILTER = "EIS data (*.mpr *.mpt *.csv *.txt);;BioLogic binary (*.mpr);;EC-Lab text (*.mpt);;All files (*)"
+FILE_FILTER = "EIS data or project (*.mpr *.mpt *.csv *.txt *.eisproj);;BioLogic binary (*.mpr);;EC-Lab text (*.mpt);;All files (*)"
 
 
 def resource_path(*parts):
@@ -119,13 +120,22 @@ class Sidebar(QWidget):
         self.sw_ind = Switch("Drop inductive points (−Z″ < 0)")
         self.sw_ind.toggled.connect(self._filter)
         lay.addWidget(self.sw_ind)
+        g = QHBoxLayout()
+        g.addWidget(label("Electrode area", "secondary"))
+        self.area = QLineEdit()
+        self.area.setPlaceholderText("cm² · empty = Ω")
+        self.area.setToolTip("Electrode area of this file's cell. When set, all impedances, fits and DRTs are "
+                             "shown area-normalised (Ω·cm²; capacitances per cm²).")
+        self.area.editingFinished.connect(self._area)
+        g.addWidget(self.area, 1)
+        lay.addLayout(g)
 
         st.filesChanged.connect(self.on_files)
         st.spectraChanged.connect(self.on_spectra)
         st.currentChanged.connect(self.on_current)
         self._busy = False
         self._controls = [self.channel, self.split, self.select_by, self.sw_all, self.sel_edit, self.fmin, self.fmax,
-                          self.sw_ind]
+                          self.sw_ind, self.area]
         self._enable(False)
 
     def _enable(self, on):
@@ -152,6 +162,9 @@ class Sidebar(QWidget):
         self._busy = True
         ef = st.ef
         self._enable(ef is not None)
+        a = st.areas.get(st.active)
+        if self.area.text() != (f"{a:g}" if a else ""):
+            self.area.setText(f"{a:g}" if a else "")
         note = ef.channel_notes().get(st.channel, "") if ef is not None else ""
         self.chan_note.setText("⚠ " + note if note else "")
         self.chan_note.setVisible(bool(note))
@@ -216,6 +229,23 @@ class Sidebar(QWidget):
                 self.list.blockSignals(False)
                 break
 
+    def sync_from_state(self):
+        st = self.win.state
+        self._busy = True
+        if st.selection_text != "all":
+            self.sel_edit.setText(st.selection_text)
+        self.sw_all.blockSignals(True)
+        self.sw_all.setChecked(st.selection_text == "all")
+        self.sw_all.blockSignals(False)
+        self.sel_edit.setEnabled(st.selection_text != "all")
+        self.fmin.setText(f"{st.fmin:g}" if st.fmin else "")
+        self.fmax.setText(f"{st.fmax:g}" if st.fmax else "")
+        self.sw_ind.blockSignals(True)
+        self.sw_ind.setChecked(bool(st.drop_inductive))
+        self.sw_ind.blockSignals(False)
+        self._busy = False
+        st.apply_selection()
+
     # ---------------- widgets -> state
     def _channel(self, i):
         if self._busy:
@@ -257,6 +287,26 @@ class Sidebar(QWidget):
                 return None
         st.fmin, st.fmax, st.drop_inductive = num(self.fmin), num(self.fmax), self.sw_ind.isChecked()
         st.apply_selection()
+
+    def _area(self):
+        st = self.win.state
+        if st.active is None:
+            return
+        try:
+            v = float(self.area.text().replace(",", "."))
+        except ValueError:
+            v = None
+        if v is not None and v <= 0:
+            v = None
+        if v == st.areas.get(st.active):
+            return
+        if v:
+            st.areas[st.active] = v
+        else:
+            st.areas.pop(st.active, None)
+            self.area.clear()
+        st.apply_selection()
+        self.win.show_status(f"Impedance normalised to A = {v:g} cm² (Ω·cm²)" if v else "Impedance in Ω (no area)")
 
     def _current(self, it, _prev=None):
         if it is not None:
@@ -361,11 +411,15 @@ class MainWindow(QMainWindow):
         self.act_export.setToolTip("Export all results of the active file to one Excel workbook")
         self.act_export.triggered.connect(self.export_session)
         tb.addAction(self.act_export)
+        self.act_report = QAction("Report", self)
+        self.act_report.setToolTip("Create a PDF or Word report of the current analysis")
+        self.act_report.triggered.connect(self.create_report)
+        tb.addAction(self.act_report)
         sp = QWidget()
         sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(sp)
-        self.nav = SegmentedControl(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT"])
-        self.nav.setMinimumWidth(500)
+        self.nav = SegmentedControl(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT", "Compare"])
+        self.nav.setMinimumWidth(580)
         tb.addWidget(self.nav)
         sp2 = QWidget()
         sp2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -392,7 +446,9 @@ class MainWindow(QMainWindow):
         self.kk_page = KKPage(self.state, self.show_status)
         self.fit_page = FitPage(self.state, self.show_status)
         self.drt_page = DRTPage(self.state, self.show_status)
-        self.pages = [self.data_page, self.cycling_page, self.kk_page, self.fit_page, self.drt_page]
+        self.compare_page = ComparePage(self.state, self.show_status, self)
+        self.pages = [self.data_page, self.cycling_page, self.kk_page, self.fit_page, self.drt_page,
+                      self.compare_page]
         self.stack.addWidget(self.empty)
         for p in self.pages:
             self.stack.addWidget(p)
@@ -428,14 +484,28 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         fm = mb.addMenu("&File")
         fm.addAction(self.act_open)
+        fm.addSeparator()
+        for text, fn, key in (("Open Project…", self.open_project, "Ctrl+Shift+O"),
+                              ("Save Project", self.save_project, "Ctrl+S"),
+                              ("Save Project As…", lambda: self.save_project(as_new=True), "Ctrl+Shift+S")):
+            a = QAction(text, self)
+            a.setShortcut(QKeySequence(key))
+            a.triggered.connect(fn)
+            fm.addAction(a)
+        fm.addSeparator()
         fm.addAction(self.act_export)
+        fm.addAction(self.act_report)
+        ab = QAction("Batch Processing…", self)
+        ab.setShortcut(QKeySequence("Ctrl+B"))
+        ab.triggered.connect(self.batch_dialog)
+        fm.addAction(ab)
         fm.addSeparator()
         q = QAction("Quit", self)
         q.setShortcut(QKeySequence.Quit)
         q.triggered.connect(self.close)
         fm.addAction(q)
         vm = mb.addMenu("&View")
-        for i, n in enumerate(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT"]):
+        for i, n in enumerate(["Data", "Cycling", "KK Test", "Circuit Fit", "DRT", "Compare"]):
             a = QAction(n, self)
             a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
             a.triggered.connect(lambda _=False, i=i: self.nav.setCurrentIndex(i))
@@ -491,6 +561,7 @@ class MainWindow(QMainWindow):
         self.act_open.setIcon(icon("ph.folder-open", t["text"]))
         self.act_export.setIcon(icon("ph.export", t["text"]))
         self.act_help.setIcon(icon("ph.question", t["text"]))
+        self.act_report.setIcon(icon("ph.file-text", t["text"]))
         self.sidebar.add_btn.setIcon(icon("ph.plus", t["text"]))
         from PySide6.QtWidgets import QPushButton
         for b in self.findChildren(QPushButton):
@@ -521,6 +592,10 @@ class MainWindow(QMainWindow):
 
     def load_paths(self, paths):
         paths = [p for p in paths if os.path.isfile(p)]
+        projects = [p for p in paths if p.lower().endswith(".eisproj")]
+        if projects:
+            self.open_project(projects[0])
+            paths = [p for p in paths if not p.lower().endswith(".eisproj")]
         if not paths:
             return
         self.settings.setValue("last_dir", os.path.dirname(paths[0]))
@@ -591,6 +666,136 @@ class MainWindow(QMainWindow):
         info.update({k: v for k, v in self.drt_page._info().items() if k not in info})
         write_excel(fn if fn.endswith(".xlsx") else fn + ".xlsx", sheets, info)
         self.show_status(f"Exported {os.path.basename(fn)}")
+
+    # ------------------------------------------------------------------ projects
+    def _gather(self):
+        st = self.state
+        settings = {
+            "state": {"active": st.active, "channel": st.channel, "split_method": st.split_method,
+                      "select_by": st.select_by, "selection_text": st.selection_text, "fmin": st.fmin,
+                      "fmax": st.fmax, "drop_inductive": st.drop_inductive, "areas": dict(st.areas),
+                      "masses": dict(st.masses), "paths": dict(st.paths),
+                      "current": st.current.index if st.current is not None else None},
+            "fit": self.fit_page.settings(), "drt": self.drt_page.settings(), "kk": self.kk_page.settings(),
+            "cycling": self.cycling_page.settings(), "compare": self.compare_page.settings(),
+            "nav": self.nav.currentIndex()}
+        results = {"fit_single": st.fit_single, "fit_batch": st.fit_batch, "drt_single": st.drt_single,
+                   "drt_batch": st.drt_batch, "kk_single": self.kk_page.single, "kk_batch": self.kk_page.batch,
+                   "compare_drt": self.compare_page._drt}
+        return settings, results
+
+    def save_project(self, as_new=False):
+        st = self.state
+        if not st.files:
+            return
+        missing = [n for n in st.files if n not in st.raw]
+        if missing:
+            QMessageBox.warning(self, "Cannot save project", "The original data of these files is not available:\n"
+                                + "\n".join(missing))
+            return
+        path = getattr(self, "project_path", None)
+        if as_new or not path:
+            base = (st.active or "analysis").rsplit(".", 1)[0]
+            path, _ = QFileDialog.getSaveFileName(self, "Save project", base + ".eisproj",
+                                                  "EIS Analyzer project (*.eisproj)")
+            if not path:
+                return
+            if not path.endswith(".eisproj"):
+                path += ".eisproj"
+        from ..project import save_project
+        settings, results = self._gather()
+        try:
+            save_project(path, dict(st.raw), settings, results)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Saving failed", str(e))
+            return
+        self.project_path = path
+        self.setWindowTitle(f"EIS Analyzer — {os.path.basename(path)}")
+        self.show_status(f"Project saved: {os.path.basename(path)}")
+
+    def open_project(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Open project", self.settings.value("last_dir", ""),
+                                                  "EIS Analyzer project (*.eisproj)")
+            if not path:
+                return
+        from ..project import load_project
+        try:
+            files, settings, results = load_project(path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Cannot open project", str(e))
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._restore(files, settings, results)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.project_path = path
+        self.setWindowTitle(f"EIS Analyzer — {os.path.basename(path)}")
+        self.show_status(f"Opened project {os.path.basename(path)} ({len(files)} file(s))")
+
+    def _restore(self, files, settings, results):
+        st = self.state
+        for n in list(st.files):
+            st.remove_file(n)
+        s = settings.get("state", {})
+        for name, raw in files.items():
+            ef = eio.load_bytes(raw, name)
+            st.files[name] = ef
+            st.paths[name] = s.get("paths", {}).get(name, "")
+            st.raw[name] = raw
+        st.areas = {k: v for k, v in s.get("areas", {}).items() if k in files}
+        st.masses = {k: v for k, v in s.get("masses", {}).items() if k in files}
+        for k in ("channel", "split_method", "select_by", "selection_text", "fmin", "fmax", "drop_inductive"):
+            if k in s:
+                setattr(st, k, s[k])
+        st.fit_single = results.get("fit_single")
+        st.fit_batch = results.get("fit_batch") or {}
+        st.drt_single = results.get("drt_single")
+        st.drt_batch = results.get("drt_batch") or {}
+        self.kk_page.single = results.get("kk_single")
+        self.kk_page.batch = results.get("kk_batch") or {}
+        self.compare_page._drt = results.get("compare_drt") or {}
+        st.filesChanged.emit()
+        st.active = None
+        st.set_active(s.get("active") if s.get("active") in files else next(iter(files)))
+        self.sidebar.sync_from_state()
+        if s.get("current") is not None:
+            st.set_current(s["current"])
+        self.fit_page.apply_settings(settings.get("fit", {}))
+        self.drt_page.apply_settings(settings.get("drt", {}))
+        self.kk_page.apply_settings(settings.get("kk", {}))
+        self.cycling_page.apply_settings(settings.get("cycling", {}))
+        self.compare_page.apply_settings(settings.get("compare", {}))
+        self.nav.setCurrentIndex(settings.get("nav", 0))
+        for p in self.pages:
+            p.redraw()
+
+    # ------------------------------------------------------------------ report / batch
+    def create_report(self):
+        if not self.state.files:
+            return
+        base = (self.state.active or "report").rsplit(".", 1)[0]
+        fn, flt = QFileDialog.getSaveFileName(self, "Create report", base + "_report.pdf",
+                                              "PDF document (*.pdf);;Word document (*.docx)")
+        if not fn:
+            return
+        if not fn.lower().endswith((".pdf", ".docx")):
+            fn += ".docx" if "docx" in flt else ".pdf"
+        from .reporting import make_report
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            make_report(self, fn, {"data", "kk", "fit", "drt", "cycling", "compare"})
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Report failed", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        self.show_status(f"Report written: {os.path.basename(fn)}")
+
+    def batch_dialog(self):
+        from .dialogs import BatchDialog
+        BatchDialog(self).exec()
 
     # ------------------------------------------------------------------
     def show_status(self, msg):

@@ -86,6 +86,36 @@ def selftest(files):
         except Exception as e:  # noqa: BLE001
             ok = False
             log.append(f"FAIL {f}: {e!r}")
+    # analysis, report and project features (independent of the input files)
+    try:
+        import numpy as np
+        import pandas as pd
+        from ..analysis import cycle_summary, dqdv, gitt
+        from ..project import load_project, save_project
+        from ..report import write_report
+        t = np.arange(0, 7200, 10.0)
+        cur = np.where(t < 3600, 1.0, -0.9)
+        e = np.where(t < 3600, 3.5 + t / 36000, 3.6 - (t - 3600) / 36000)
+        dq = np.r_[0.0, 0.5 * (cur[1:] + cur[:-1]) * np.diff(t)] / 3600.0
+        ts = pd.DataFrame({"t_s": t, "E_WE_V": e, "I_mA": cur, "Q_int_mAh": np.cumsum(dq), "is_eis": False})
+        cs = cycle_summary(ts)
+        assert abs(cs["CE (%)"].iloc[0] - 90) < 1
+        assert len(dqdv(ts)) > 0
+        gitt(ts, 10.0)
+        tmp = tempfile.gettempdir()
+        from matplotlib.figure import Figure
+        fig = Figure()
+        fig.subplots().plot([1, 2], [2, 1])
+        blocks = [("title", "Self-test"), ("figure", fig, "f"), ("table", cs, "t"), ("refs", ["r"])]
+        for ext in ("pdf", "docx"):
+            write_report(os.path.join(tmp, f"eisanalyzer_selftest.{ext}"), blocks)
+        pp = os.path.join(tmp, "eisanalyzer_selftest.eisproj")
+        save_project(pp, {"a.csv": b"1,2,3"}, {"x": 1}, {"cs": cs})
+        assert load_project(pp)[1] == {"x": 1}
+        log.append("OK  cycle summary, dQ/dV, GITT, PDF + Word report, project file")
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        log.append(f"FAIL analysis/report/project: {e!r}")
     try:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])

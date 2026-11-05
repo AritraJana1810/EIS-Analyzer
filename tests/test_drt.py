@@ -247,3 +247,25 @@ def test_sigr_formed_cell_lambda_is_interior():
     for s in sp[1:]:
         t = io.trim_spectrum(s, drop_inductive=True)
         assert not drt.compute_drt(t.freq, t.Z, lam="mgcv").lam_at_bound
+
+
+def test_peak_tracking_follows_drifting_processes():
+    """Ten spectra; process A drifts from tau = 1e-5 to 3e-5 s with R 4 -> 6 Ohm,
+    process B from 1e-2 to 5e-3 s with R 10 -> 8 Ohm: two tracks recovered."""
+    res = []
+    n = 10
+    for k in range(n):
+        f = k / (n - 1)
+        tA, RA = 1e-5 * 3 ** f, 4 + 2 * f
+        tB, RB = 1e-2 * 0.5 ** f, 10 - 2 * f
+        Z = 1.5 + zarc(F, RA, tA, 0.85) + zarc(F, RB, tB, 0.8)
+        res.append(drt.compute_drt(F, Z, lam=1e-4))
+    tr = drt.track_peaks(res, x=np.arange(n), prominence=0.05)
+    assert sorted(tr["track"].unique()) == [1, 2]
+    a = tr[tr.track == 1].sort_values("x")
+    b = tr[tr.track == 2].sort_values("x")
+    assert len(a) == n and len(b) == n
+    np.testing.assert_allclose(np.log10(a["tau_peak (s)"]), np.log10(1e-5 * 3 ** np.linspace(0, 1, n)), atol=0.08)
+    np.testing.assert_allclose(np.log10(b["tau_peak (s)"]), np.log10(1e-2 * 0.5 ** np.linspace(0, 1, n)), atol=0.08)
+    assert np.all(np.diff(a["area_approx (Ohm)"]) > -0.2)       # grows ~ 4 -> 6
+    assert abs(a["area_approx (Ohm)"].iloc[-1] - 6) < 1.0

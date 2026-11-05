@@ -215,3 +215,12 @@ PRESETS = {
     "Two RC (ideal C)": "R0-p(R1,C1)-p(R2,C2)",
     "Single ZARC": "R0-p(R1,CPE1)",
 }
+
+
+def area_unit(unit: str) -> str:
+    """Unit of a parameter when the impedance is area-normalised (Z·A, Ohm cm2).
+
+    Z_n = Z·A, so resistive/inductive quantities scale with A (R·A, L·A,
+    sigma·A) and capacitive ones with 1/A (C/A, Q/A); tau and a are unchanged."""
+    return {"Ohm": "Ohm cm2", "H": "H cm2", "Ohm s^-1/2": "Ohm cm2 s^-1/2",
+            "F": "F cm-2", "F s^(a-1)": "F s^(a-1) cm-2"}.get(unit, unit)

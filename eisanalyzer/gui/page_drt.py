@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayo
                                QMessageBox, QProgressBar, QSplitter, QTableView)
 
 from ..drt import compute_drt, compute_drt_batch
-from ..export import write_excel
+from .units import write_excel
 from .common import Page, add_colorbar, fmt, spectrum_colors
 from .state import META_LABELS, Task, meta_value, run_task
 from .widgets import (Card, MetricTile, PandasModel, PlotCard, SegmentedControl, Switch, button, label,
@@ -19,7 +19,7 @@ RULES = [("mgcv", "Modified GCV (default)"), ("rgcv", "Robust GCV"), ("gcv", "GC
 
 class DRTPage(Page):
     def __init__(self, state, status):
-        super().__init__(state, ["Spectrum", "Overlay", "Map", "Trends"])
+        super().__init__(state, ["Spectrum", "Overlay", "Map", "Trends", "Peak Tracking"])
         self.status = status
         st = self.state
 
@@ -80,6 +80,22 @@ class DRTPage(Page):
         v3 = self.view_page()
         self.trends = PlotCard("DRT trends", min_height=420)
         v3.addWidget(self.trends, 1)
+        v4 = self.view_page()
+        tsp = QSplitter(Qt.Vertical)
+        tsp.setHandleWidth(12)
+        self.track_plot = PlotCard("DRT peak tracking", min_height=380)
+        tsp.addWidget(self.track_plot)
+        tc = Card("Tracked peaks")
+        self.track_model = PandasModel()
+        tt = QTableView()
+        tt.setModel(self.track_model)
+        tt.setAlternatingRowColors(True)
+        tt.verticalHeader().setVisible(False)
+        tt.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        tc.vbox.addWidget(tt)
+        tsp.addWidget(tc)
+        tsp.setSizes([520, 220])
+        v4.addWidget(tsp, 1)
 
         # ============ inspector
         self.section("Regularisation")
@@ -132,6 +148,20 @@ class DRTPage(Page):
         self.inspector.addWidget(label("Colour / y-axis variable (batch)", "secondary"))
         self.color_by = QComboBox()
         self.inspector.addWidget(self.color_by)
+        self.inspector.addWidget(label("Peak tracking: max. jump between spectra (decades of τ)", "secondary"))
+        self.jump = QDoubleSpinBox()
+        self.jump.setRange(0.05, 2.0)
+        self.jump.setSingleStep(0.05)
+        self.jump.setValue(0.35)
+        self.inspector.addWidget(self.jump)
+        self.inspector.addWidget(label("Peak tracking: ignore peaks smaller than (% of R_pol)", "secondary"))
+        self.min_area = QDoubleSpinBox()
+        self.min_area.setRange(0.0, 50.0)
+        self.min_area.setSingleStep(0.5)
+        self.min_area.setValue(3.0)
+        self.inspector.addWidget(self.min_area)
+        self.jump.valueChanged.connect(self.redraw)
+        self.min_area.valueChanged.connect(self.redraw)
         self.xaxis.currentChanged.connect(self.redraw)
         self.prom.valueChanged.connect(self.redraw)
         self.color_by.currentIndexChanged.connect(self.redraw)
@@ -152,8 +182,9 @@ class DRTPage(Page):
         self.inspector.addWidget(b)
         self.finish_inspector()
 
-        for c in (self.gamma, self.recon, self.crit, self.overlay, self.map, self.trends):
+        for c in (self.gamma, self.recon, self.crit, self.overlay, self.map, self.trends, self.track_plot):
             c.info_provider = self._info
+        self.track_plot.data_provider = lambda: ({"Peak tracks": self._tracks()} if len(self._tracks()) else {})
         self.gamma.data_provider = self._frames_single
         self.recon.data_provider = self._frames_single
         self.crit.data_provider = self._frames_single
@@ -165,6 +196,28 @@ class DRTPage(Page):
         st.spectraChanged.connect(self.on_spectra)
 
     # ------------------------------------------------------------------
+    def settings(self):
+        return {"mode": self.lam_mode.currentIndex(), "rule": self.rule.currentIndex(), "lam": self.lam_edit.text(),
+                "common": self.sw_common.isChecked(), "order": self.order.currentIndex(), "coeff": self.coeff.value(),
+                "induct": self.sw_L.isChecked(), "weighting": self.weighting.currentIndex(),
+                "xaxis": self.xaxis.currentIndex(), "prom": self.prom.value(), "jump": self.jump.value(),
+                "min_area": self.min_area.value()}
+
+    def apply_settings(self, s):
+        self.lam_mode.setCurrentIndex(s.get("mode", 0))
+        self.rule.setCurrentIndex(s.get("rule", 0))
+        self.lam_edit.setText(s.get("lam", "1e-3"))
+        self.sw_common.setChecked(s.get("common", True))
+        self.order.setCurrentIndex(s.get("order", 0), emit=False)
+        self.coeff.setValue(s.get("coeff", 0.5))
+        self.sw_L.setChecked(s.get("induct", False))
+        self.weighting.setCurrentIndex(s.get("weighting", 0))
+        self.xaxis.setCurrentIndex(s.get("xaxis", 0), emit=False)
+        self.prom.setValue(s.get("prom", 0.05))
+        self.jump.setValue(s.get("jump", 0.35))
+        self.min_area.setValue(s.get("min_area", 3.0))
+        self.redraw()
+
     def _mode(self, i):
         self.rule.setVisible(i == 0)
         self.sw_common.setEnabled(i == 0)
@@ -301,6 +354,7 @@ class DRTPage(Page):
     def redraw(self):
         self.draw_single()
         self.draw_batch()
+        self.draw_tracks()
 
     def draw_single(self):
         s, r = self._shown()
@@ -434,6 +488,47 @@ class DRTPage(Page):
             if k >= 2:
                 ax.set_xlabel(META_LABELS.get(xk, xk))
         self.trends.draw()
+
+    def _tracks(self):
+        from ..drt import track_peaks
+        b = self._batch()
+        if not b:
+            return pd.DataFrame()
+        key = self.color_by.currentData() or "spectrum #"
+        x = np.array([meta_value(s, key) for s in b["spectra"]], float)
+        df = track_peaks(b["results"], x=x, max_jump_decades=self.jump.value(), prominence=self.prom.value(),
+                         min_area_frac=self.min_area.value() / 100.0)
+        if len(df):
+            df.insert(1, "spectrum #", [b["spectra"][i].index for i in df["spectrum position"]])
+            df = df.drop(columns=["spectrum position"])
+            if key == "spectrum #":
+                df = df.drop(columns=["x"])
+                df.insert(1, "Spectrum #", df.pop("spectrum #"))
+            else:
+                df = df.rename(columns={"x": META_LABELS.get(key, key)})
+        return df
+
+    def draw_tracks(self):
+        df = self._tracks()
+        self.track_model.set_df(df)
+        if df.empty:
+            self.track_plot.placeholder("Compute the DRT of all selected spectra to track peaks")
+            return
+        xcol = df.columns[1] if df.columns[1] == "Spectrum #" else df.columns[2]
+        from .theme import SERIES
+        a1, a2 = self.track_plot.new(2, 1, sharex=True)
+        for k, (tid, g) in enumerate(df.groupby("track")):
+            c = SERIES[k % len(SERIES)]
+            g = g.sort_values(xcol)
+            a1.semilogy(g[xcol], g["tau_peak (s)"], "o-", ms=4, color=c, label=f"P{tid}")
+            a2.plot(g[xcol], g["area_approx (Ohm)"], "o-", ms=4, color=c, label=f"P{tid}")
+        a1.set_ylabel("τ peak (s)")
+        a1.set_title("Peak position", loc="left")
+        a1.legend(ncol=min(6, df["track"].nunique()))
+        a2.set_ylabel("area ≈ R (Ω)")
+        a2.set_title("Peak area (approximate resistance of the process)", loc="left")
+        a2.set_xlabel(xcol)
+        self.track_plot.draw()
 
     def _common_grid(self):
         """Indices of batch results sharing the most common tau grid, and the rest."""

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFileDialog, QSplitter, QTableView, QAbstractItemView, QHeaderView
 
 from .. import io as eio
-from ..export import write_excel
+from .units import write_excel
 from .common import Page, add_colorbar, spectrum_colors
 from .state import META_LABELS
 from .widgets import Card, PandasModel, PlotCard, Switch, button, label

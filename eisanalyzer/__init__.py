@@ -4,4 +4,4 @@ from .circuits import Circuit, PRESETS
 from .fitting import fit_circuit, fit_many, nrmse
 from .drt import compute_drt
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -182,6 +182,7 @@ class MetricTile(QFrame):
         lay.setContentsMargins(12, 8, 12, 9)
         lay.setSpacing(1)
         self.cap = QLabel(caption)
+        self._raw_caption = caption
         self.cap.setObjectName("tileCaption")
         f = self.cap.font()
         f.setPointSizeF(f.pointSizeF() * 0.92)
@@ -196,6 +197,8 @@ class MetricTile(QFrame):
         lay.addWidget(self.val)
 
     def set(self, value: str, tooltip: str | None = None):
+        from . import units
+        self.cap.setText(units.unitize(self._raw_caption))
         self.val.setText(value)
         if tooltip:
             self.setToolTip(tooltip)
@@ -286,6 +289,7 @@ class PlotCard(Card):
         # optional: callable returning {sheet: DataFrame}; otherwise data are read from the figure
         self.data_provider = None
         self.info_provider = None
+        self.area_fn = None   # optional: returns the area (cm2) to use for unit labels of this card
         self.vbox.addWidget(self.canvas, 1)
         self._hover = []
         self._annot = None
@@ -330,7 +334,9 @@ class PlotCard(Card):
     def export_excel(self):
         from ..export import write_excel
         from PySide6.QtWidgets import QMessageBox
-        frames = self.export_frames()
+        from . import units
+        area = self._unit_area()
+        frames = units.unit_frames(self.export_frames(), area)
         if not frames:
             QMessageBox.information(self, "Nothing to export", "This plot does not contain any data yet.")
             return
@@ -340,6 +346,8 @@ class PlotCard(Card):
             if not fn.lower().endswith(".xlsx"):
                 fn += ".xlsx"
             info = {"plot": self.title_label.text() if self.title_label else ""}
+            if area:
+                info["impedance normalisation"] = "Z x electrode area (Ohm cm2)"
             if self.info_provider is not None:
                 info.update(self.info_provider())
             write_excel(fn, frames, info)
@@ -362,7 +370,13 @@ class PlotCard(Card):
         self.fig.text(0.5, 0.5, text, ha="center", va="center", color=t["text3"], fontsize=11, wrap=True)
         self.canvas.draw_idle()
 
+    def _unit_area(self):
+        from . import units
+        return self.area_fn() if self.area_fn is not None else units.AREA
+
     def draw(self):
+        from . import units
+        units.relabel_figure(self.fig, self._unit_area())
         self.canvas.draw_idle()
 
     # hover read-out
@@ -393,8 +407,9 @@ class PlotCard(Card):
             self._annot = ax.annotate("", xy=(0, 0), xytext=(12, 12), textcoords="offset points", fontsize=8.5,
                                       color=t["text"], zorder=100,
                                       bbox=dict(boxstyle="round,pad=0.45", fc=t["card"], ec=t["border"], lw=0.8))
+        from . import units
         self._annot.xy = (xi, yi)
-        self._annot.set_text(lab)
+        self._annot.set_text(units.unitize(lab, self._unit_area()))
         self.canvas.draw_idle()
 
 
@@ -434,7 +449,8 @@ class PandasModel(QAbstractTableModel):
 
     def headerData(self, s, o, role=Qt.DisplayRole):  # noqa: N802
         if role == Qt.DisplayRole:
-            return str(self._df.columns[s]) if o == Qt.Horizontal else str(s + 1)
+            from . import units
+            return units.unitize(str(self._df.columns[s])) if o == Qt.Horizontal else str(s + 1)
         return None
 
 

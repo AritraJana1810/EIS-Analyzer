@@ -7,14 +7,14 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 hidden = (collect_submodules("yadg") + collect_submodules("dgbowl_schemas") + collect_submodules("tzlocal")
-          + collect_submodules("pint") + ["tzdata"]
+          + collect_submodules("pint") + collect_submodules("docx") + ["tzdata", "lxml.etree"]
           + collect_submodules("eisanalyzer") + ["openpyxl", "scipy.optimize", "scipy.signal"])
 datas = (collect_data_files("yadg") + collect_data_files("dgbowl_schemas") + collect_data_files("qtawesome")
-         + collect_data_files("tzdata") + collect_data_files("pint")
+         + collect_data_files("tzdata") + collect_data_files("pint") + collect_data_files("docx")
          + [("eisanalyzer/gui/resources", "eisanalyzer/gui/resources"),
             ("eisanalyzer/gui/METHODS.md", "eisanalyzer/gui")])
 for pkg in ("yadg", "dgbowl_schemas", "xarray", "pandas", "numpy", "scipy", "pydantic", "openpyxl", "pint",
-            "tzlocal", "tzdata"):
+            "tzlocal", "tzdata", "python-docx"):
     try:
         datas += copy_metadata(pkg)
     except Exception:
@@ -37,7 +37,7 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="EIS Analyzer", consol
 coll = COLLECT(exe, a.binaries, a.datas, name="EIS Analyzer", upx=False)
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="EIS Analyzer.app", icon=icon, bundle_identifier="org.eisanalyzer.app",
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.1.0",
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.2.0",
                              "NSRequiresAquaSystemAppearance": False,
                              "CFBundleDocumentTypes": [{"CFBundleTypeName": "BioLogic EC-Lab data",
                                                         "CFBundleTypeExtensions": ["mpr", "mpt"],

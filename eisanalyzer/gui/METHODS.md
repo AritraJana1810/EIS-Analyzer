@@ -28,6 +28,26 @@
   * Per half cycle. This is EC-Lab's "Q charge or discharge" column, which is stored in mA·h (yadg 7.0.1 labels it C). Its values equal ∫ |I| dt restarted at every half cycle (verified in `tests/test_io.py`).
 * **Admittance:** Y = 1/Z. Nyquist admittance plots Y″ against Y′. Bode admittance plots |Y| and phase(Y) = −phase(Z). The Black plot shows |Z| against −phase(Z).
 
+### 1c. Cycling analysis
+* **Current steps.** Rows with the same current sign form a step; |I| < 1 % of max|I| counts as rest, and rows recorded during impedance measurements are excluded. The charge of a step is the trapezoidal ∫ I dt. EC-Lab's convention applies: I > 0 is oxidation at the WE.
+* **Cycle summary.** A cycle is one step of the chosen first sign followed by the opposite step(s). Consecutive steps of the same sign (CC + CV, interruptions) are merged.
+  * CE = Q<sub>out</sub>/Q<sub>in</sub>.
+  * EE = (∫E·I dt)<sub>out</sub> / (∫E·I dt)<sub>in</sub>.
+  * Hysteresis is the difference of the charge-weighted mean voltages.
+  * Retention is Q<sub>out</sub> relative to cycle 1.
+  * Validation: exact constant-current cases, and per-step charge equal to EC-Lab's own "Q charge or discharge" within 1 % (`tests/test_analysis.py`).
+* **dQ/dV.** For each step, Q(E) is interpolated on a uniform voltage grid (step ΔV) and differentiated with a Savitzky–Golay filter [14]. Coefficients are computed directly by SciPy, not taken from the 1964 printed tables. The sign follows the current, so I < 0 steps plot negative. Validation: a synthetic two-plateau electrode gives peaks at the right voltages (±10 mV) and an integral equal to the total charge (±3 %).
+* **GITT** [15]. D = 4L²/(πτ)·(ΔE<sub>s</sub>/ΔE<sub>t</sub>)², valid for τ ≪ L²/D.
+  * ΔE<sub>s</sub> is the change of the relaxed potential across a pulse.
+  * ΔE<sub>t</sub> comes from a linear fit of E against √(t − t<sub>0</sub>) over the pulse, which removes the IR step. The unrecorded switch-on time t<sub>0</sub> is estimated as the value that makes E most linear in √t.
+  * The R² of that fit and D·τ/L² are reported, with warnings below 0.98 and above 0.1.
+  * Validation: on a finite-difference simulation of diffusion in a slab with a 20 Ω IR drop and τ/(L²/D) = 0.005–0.1, the √t method recovered D within 1.4 %. Using the end points of each pulse instead overestimated D by 12–14 %.
+
+### 1d. Area normalisation
+* With an electrode area A, all impedances are shown and fitted as Z·A (Ω·cm²).
+* Fitted resistances, inductances and Warburg coefficients scale with A; capacitances and CPE Q with 1/A; τ and CPE exponents are unchanged.
+* Verified by fitting Z·A (`tests/test_circuits.py`). Plots, tables and exports are relabelled automatically.
+
 ### 2. Kramers–Kronig validation (Lin-KK)
 * **Model.** The spectrum is fitted with a model that obeys the Kramers–Kronig relations by construction:
 
@@ -108,6 +128,7 @@
   * *Literature:* Maradesa *et al.* [5] also favour GCV/mGCV on their synthetic data.
   * For these reasons **mGCV is the default**.
 * **Batch DRT** uses **one common λ by default**: the median of the per-spectrum automatic values. Trends across a DEIS series then reflect the data, not changes in regularisation strength.
+* **Peak tracking (DEIS).** DRT peaks of consecutive spectra are linked when their log₁₀τ differs by less than a set number of decades (0.35 by default), closest pairs first. Peaks holding less than 3 % of R<sub>pol</sub> are ignored, which excludes edge artefacts. Validation: two processes drifting in τ and R over 10 synthetic spectra are recovered as two complete tracks.
 * **Always check** that a peak survives a change of λ (e.g. ×0.1 and ×10, via *Manual*) before interpreting it.
 * **Outputs.** R<sub>pol</sub> = ∫γ d ln τ is computed exactly from the RBF expansion. A peak's "area_approx" integrates γ between the minima either side of it. It is an estimate only and becomes unreliable for overlapping peaks.
 * **Applicability.** DRT assumes data that are causal, linear and stable, i.e. consistent with the Kramers–Kronig relations. Remove or model inductive high-frequency points. A low-frequency diffusion tail that has not been truncated produces a large peak or edge artefact at long τ.
@@ -126,3 +147,5 @@
 11. M. Schönleber, D. Klotz, E. Ivers-Tiffée, *A method for improving the robustness of linear Kramers-Kronig validity tests*, Electrochim. Acta **131** (2014) 20–27. doi:10.1016/j.electacta.2014.01.034
 12. H. Akaike, *A new look at the statistical model identification*, IEEE Trans. Autom. Control **19** (1974) 716–723. doi:10.1109/TAC.1974.1100705
 13. G. Schwarz, *Estimating the dimension of a model*, Ann. Stat. **6** (1978) 461–464. doi:10.1214/aos/1176344136
+14. A. Savitzky, M. J. E. Golay, *Smoothing and differentiation of data by simplified least squares procedures*, Anal. Chem. **36** (1964) 1627–1639. doi:10.1021/ac60214a047
+15. W. Weppner, R. A. Huggins, *Determination of the kinetic parameters of mixed-conducting electrodes and application to the system Li₃Sb*, J. Electrochem. Soc. **124** (1977) 1569–1578. doi:10.1149/1.2133112
