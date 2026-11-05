@@ -208,6 +208,7 @@ def test_time_series_capacity_matches_eclab():
     path = os.path.join(DATA, "20260625_LCO_SiGr_FEC_25degC_Formation_1_C05.mpr")
     if not os.path.exists(path):
         pytest.skip("Si-Gr sample data not present")
+    pytest.importorskip("yadg", reason="yadg (.mpr reader) not installed in this Python environment")
     ts = io.time_series(io.load_file(path))
     # cumulative: vs (Q-Qo) (mA h); limited by the 30 s sampling of the record
     span = np.ptp(ts["Q_file_mAh"])
@@ -229,6 +230,7 @@ def test_time_series_cell_voltage_and_units(tmp_path):
     p = os.path.join(DATA, "20261003_Graphite_LCO_DEIS_Post_Formation_LiRef_02_MB_C05.mpr")
     if not os.path.exists(p):
         pytest.skip("sample data not present")
+    pytest.importorskip("yadg", reason="yadg (.mpr reader) not installed in this Python environment")
     ts = io.time_series(io.load_file(p))
     np.testing.assert_allclose(ts["E_Cell_V"], ts["E_WE_V"] - ts["E_CE_V"])
     assert {"t_s", "I_mA", "Q_int_mAh", "is_eis"} <= set(ts.columns)

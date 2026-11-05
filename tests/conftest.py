@@ -23,3 +23,18 @@ try:
     matplotlib.use = _orig
 except ImportError:
     pass
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tests that read the BioLogic sample files need yadg (the .mpr reader).
+    Without it they are skipped with a clear reason instead of failing."""
+    import importlib.util
+    import pytest
+    if importlib.util.find_spec("yadg") is not None:
+        return
+    skip = pytest.mark.skip(reason="yadg (.mpr reader) not installed in this Python environment")
+    for item in items:
+        for m in item.iter_markers("skipif"):
+            if "sample data" in str(m.kwargs.get("reason", "")):
+                item.add_marker(skip)
+                break
