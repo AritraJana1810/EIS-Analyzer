@@ -112,8 +112,17 @@ def build_blocks(win, sections):
             B.append(("table", g[["pulse", "t_start (h)", "E_relaxed_after (V)", "tau (s)", "D (cm2 s-1)",
                                   "R2 E vs sqrt(t)", "D tau / L2"]], "GITT"))
     if "compare" in sections and win.compare_page.chosen():
-        B += [("heading", "Comparison"), ("kv", win.compare_page._info()),
-              ("figure", win.compare_page.plot.fig, win.compare_page.plot.title_label.text() + ".")]
+        cpg = win.compare_page
+        B += [("heading", "Comparison"), ("kv", cpg._info()),
+              ("figure", cpg.plot.fig, cpg.plot.title_label.text() + ".")]
+        fr = cpg._frames()
+        for name, cap in (("Fit parameters", "Fitted parameters of the compared spectra (± linearised standard error)"),
+                          ("DRT peaks", "DRT peaks of the compared spectra"),
+                          ("DRT summary", "DRT summary of the compared spectra")):
+            t = fr.get(name)
+            if t is not None and len(t):
+                t = t[[c for c in t.columns if not c.endswith(" fixed") and c not in ("file", "NRMSE normalisation")]]
+                B.append(("table", t, cap))
     B += [("heading", "Methods"),
           ("text", "Equations, validation and all settings are described in the methods section of EIS Analyzer "
                    "(Help > Methods). Impedance data were read from the original BioLogic files."),

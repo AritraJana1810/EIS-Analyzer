@@ -681,7 +681,7 @@ class MainWindow(QMainWindow):
             "nav": self.nav.currentIndex()}
         results = {"fit_single": st.fit_single, "fit_batch": st.fit_batch, "drt_single": st.drt_single,
                    "drt_batch": st.drt_batch, "kk_single": self.kk_page.single, "kk_batch": self.kk_page.batch,
-                   "compare_drt": self.compare_page._drt}
+                   "compare_drt": self.compare_page._drt, "compare_fits": self.compare_page._fits}
         return settings, results
 
     def save_project(self, as_new=False):
@@ -756,6 +756,7 @@ class MainWindow(QMainWindow):
         self.kk_page.single = results.get("kk_single")
         self.kk_page.batch = results.get("kk_batch") or {}
         self.compare_page._drt = results.get("compare_drt") or {}
+        self.compare_page._fits = results.get("compare_fits") or {}
         st.filesChanged.emit()
         st.active = None
         st.set_active(s.get("active") if s.get("active") in files else next(iter(files)))

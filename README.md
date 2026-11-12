@@ -16,7 +16,7 @@ A desktop application for BioLogic EC-Lab impedance data. It does five things:
   * cycle filter and colouring, and optional specific capacity (mA h g⁻¹).
 * **Impedance views:** Nyquist and Bode for impedance *or* admittance, plus Black plots, for the WE, CE or full-cell channel. You can also overlay all three channels for one spectrum.
 * **Electrode area:** enter it in the sidebar and everything is shown in Ω·cm², with fit parameters converted (C and Q per cm²).
-* **Compare:** overlay files, e.g. cells, temperatures or electrolytes, as Nyquist, Bode, DRT, voltage vs capacity, dQ/dV or cycle summary. You can rename each file's legend label.
+* **Compare:** open several files (each stays loaded) and overlay them, e.g. cells, temperatures or electrolytes, as Nyquist, Bode, DRT, voltage vs capacity, dQ/dV or cycle summary. DRTs of all files can share one λ, and their peaks are matched into processes across files. All files can be fitted with the same circuit and the fitted parameters compared side by side, with error bars. You can rename each file's legend label.
 * **Projects:** File ▸ Save Project stores the data, settings and results in one `.eisproj` file that opens on any computer.
 * **Report:** a one-click PDF or Word report with figures, tables, settings and references.
 * **Batch processing:** File ▸ Batch Processing runs the KK test, fit, DRT and cycle summary on a whole folder and writes one Excel workbook.

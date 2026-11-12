@@ -95,3 +95,66 @@ def test_gui_end_to_end(tmp_path):
         write_excel(str(fn), frames, w.state.info())
         assert len(pd.read_excel(fn, sheet_name=None)) >= 2
     w.close()
+
+
+F03 = os.path.join(ROOT, "sample_data", "20261003_Graphite_LCO_DEIS_Post_Formation_LiRef_03_GEIS_C05.mpr")
+
+
+@pytest.mark.skipif(not (os.path.exists(F01) and os.path.exists(F03)), reason="sample data not present")
+def test_gui_compare_drt_and_fits_between_files(tmp_path):
+    """Two files opened one after the other can be compared: DRT with one common
+    lambda (reusing a DRT-tab result when it matches), peak matching, fits of
+    every file with the same circuit, project round trip."""
+    app = QtW.QApplication.instance() or QtW.QApplication([])
+    from PySide6.QtCore import QSettings
+    QSettings("EISAnalyzer", "EISAnalyzer").clear()
+    import numpy as np
+    from eisanalyzer.gui.main_window import MainWindow
+    w = MainWindow()
+    w.show()
+    w.load_paths([F01])
+    _wait(app)
+    w.load_paths([F03])
+    _wait(app)
+    cp = w.compare_page
+    assert cp.files.count() == 2 and len(cp.chosen()) == 2          # new files are ticked
+    w.sidebar.fmax.setText("10000")
+    w.sidebar._filter()
+    ch = w.state.channel
+    cp.channel.setCurrentIndex(cp.channel.findData(ch))
+    cp.spec.setText("1,90")
+    # a DRT computed in the DRT tab for the active file (F03, spectrum 1) is reused
+    w.state.set_current(w.state.selected[0].index)
+    w.drt_page.compute_current()
+    _wait(app)
+    cp.kind.setCurrentIndex(cp.kind.findData("drt"))
+    curves = cp._collect()
+    reused = [it for lab, c, ls, it in curves if it["drt"] is not None]
+    assert len(curves) == 4 and len(reused) == 1 and reused[0]["file"] == os.path.basename(F03)
+    cp.compute_drts()
+    _wait(app)
+    curves = cp._collect()
+    lams = {round(it["drt"].lam, 15) for *_, it in curves}
+    assert len(lams) == 1                                              # one common lambda for both files
+    fr = cp._frames()
+    assert set(fr) >= {"DRT", "DRT peaks", "DRT summary"}
+    assert set(fr["DRT summary"]["file"]) == {os.path.basename(F01), os.path.basename(F03)}
+    cp.kind.setCurrentIndex(cp.kind.findData("drtpk"))
+    assert len(cp.plot.fig.axes) == 2
+    # circuit fits of both files with the Circuit Fit tab settings
+    w.fit_page.circuit_edit.setText("R0-p(R1,CPE1)-p(R2,CPE2)")
+    app.processEvents()
+    cp.kind.setCurrentIndex(cp.kind.findData("fitpar"))
+    cp.fit_compared()
+    _wait(app)
+    t = cp._frames()["Fit parameters"]
+    assert len(t) == 4 and set(t["file"]) == {os.path.basename(F01), os.path.basename(F03)}
+    assert np.all(t["NRMSE (%)"] < 10)
+    assert len([a for a in cp.plot.fig.axes if a.get_visible()]) == 7 + 1  # 7 free parameters + NRMSE
+    # project round trip keeps the comparison fits and DRTs
+    p = str(tmp_path / "cmp.eisproj")
+    from eisanalyzer.project import load_project, save_project
+    save_project(p, w.state.raw, {}, {"compare_drt": cp._drt, "compare_fits": cp._fits})
+    _, _, res = load_project(p)
+    assert len(res["compare_fits"]) == 4 and len(res["compare_drt"]) == 4
+    w.close()

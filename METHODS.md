@@ -133,6 +133,17 @@
 * **Outputs.** R<sub>pol</sub> = ∫γ d ln τ is computed exactly from the RBF expansion. A peak's "area_approx" integrates γ between the minima either side of it. It is an estimate only and becomes unreliable for overlapping peaks.
 * **Applicability.** DRT assumes data that are causal, linear and stable, i.e. consistent with the Kramers–Kronig relations. Remove or model inductive high-frequency points. A low-frequency diffusion tail that has not been truncated produces a large peak or edge artefact at long τ.
 
+### 6. Comparison between files
+* **Which results are compared.** For every compared spectrum the tool uses a DRT or fit computed in the Compare tab. If there is none, it uses one from the DRT or Circuit Fit tab, but only if that result was computed on exactly the same points (same file, channel, spectrum, frequency filter and electrode area; checked by comparing the impedance arrays).
+* **DRT with one common λ** (default). λ is selected automatically for every compared spectrum of every file, and the median is applied to all of them. Differences between files then reflect the data, not different regularisation. The legend shows λ for each curve, and a warning appears if curves with different λ are overlaid.
+* **Matching DRT peaks between files.** Peaks are linked into numbered *processes* with the same rule as DEIS peak tracking (log₁₀τ within 0.35 decades by default, closest pairs first; peaks below 3 % of their spectrum's R<sub>pol</sub> ignored). Process numbers group peaks at similar τ; they do not assign a physical origin. Because the 3 % threshold is relative to each spectrum's own R<sub>pol</sub>, small peaks can drop out of a spectrum that has a very large low-frequency peak. Lower the threshold in the DRT tab when comparing such spectra.
+* **Circuit fits across files.** Every compared spectrum is fitted with the circuit, initial values, bounds, weighting and NRMSE definition of the Circuit Fit tab. Every file starts from the same initial values, so no file's result biases another's; within a file, each spectrum may start from the previous one (the batch-fit option). Only fits of the same circuit are compared; fits of other circuits are excluded and counted in a warning. Parameters at a bound are drawn as open markers without error bars.
+* **Validation** (`tests/test_compare.py`): two synthetic "files" (R₀–(R₁‖CPE)–(R₂‖CPE), τ = 10⁻⁴ s and 10⁻¹ s, a = 0.9, 0.2 % noise, R values differing by a factor 2 between files):
+  * fitted R₀, R₁ and R₂ are within 3 % of the true values for every spectrum of both files;
+  * all DRTs share one λ, and R<sub>pol</sub> is within 3 % of R₁ + R₂;
+  * exactly two processes are found in every spectrum of both files, within 0.15 decades of the true τ, with peak areas within 10 % of R₁ and R₂. One additional peak of 3 % of R<sub>pol</sub>, caused by noise, appeared in a single spectrum.
+  * On two real graphite DEIS files (three-electrode cell, opened one after the other), the GUI test checks that both files are listed, the DRTs share one λ, a matching DRT-tab result is reused, and all spectra of both files are fitted (`tests/test_gui.py`).
+
 ## References
 1. P. Kraus, N. Vetsch, C. Battaglia, *yadg: yet another datagram*, J. Open Source Softw. **7** (2022) 4166. doi:10.21105/joss.04166
 2. *galvani* – BioLogic .mpr reader, https://github.com/echemdata/galvani (GPL-3.0).
