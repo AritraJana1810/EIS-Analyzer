@@ -1,6 +1,6 @@
 ; Inno Setup script: produces dist\EIS-Analyzer-Setup.exe (a normal Windows installer)
 #define AppName "EIS Analyzer"
-#define AppVersion "0.2.0"
+#define AppVersion "0.2.1"
 [Setup]
 AppId={{6B0E9C1E-5D2A-4F7E-9B57-1E2D0C3A9F11}
 AppName={#AppName}
