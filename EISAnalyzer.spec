@@ -31,6 +31,30 @@ icon = "eisanalyzer/gui/resources/app_icon.ico" if sys.platform == "win32" else 
 
 a = Analysis(["EISAnalyzer.pyw"], pathex=["."], hiddenimports=hidden, datas=datas, excludes=excludes,
              noarchive=False)
+
+# --- smaller bundle = faster first launch (fewer files to read and virus-scan) ---
+# babel's ~1,000 locale files are only needed by yadg for parsing numbers in text
+# files; .mpr files are binary, and dgbowl-schemas falls back to en_GB when a
+# locale is missing.  Qt translations are unused (the interface is English), and
+# matplotlib's example data is never loaded.
+KEEP_LOCALES = {"root.dat", "en.dat", "en_001.dat", "en_GB.dat", "en_US.dat", "en_150.dat"}
+
+
+def _keep(dest):
+    d = dest.replace("\\", "/")
+    if "babel/locale-data/" in d:
+        return d.rsplit("/", 1)[-1] in KEEP_LOCALES
+    if "PySide6/Qt/translations/" in d or "PySide6/translations/" in d:
+        return False
+    if "matplotlib/mpl-data/sample_data/" in d:
+        return False
+    return True
+
+
+n0 = len(a.datas)
+a.datas = [x for x in a.datas if _keep(x[0])]
+print(f"EISAnalyzer.spec: removed {n0 - len(a.datas)} unneeded data files")
+
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="EIS Analyzer", console=False, icon=icon,
           upx=False, disable_windowed_traceback=False)

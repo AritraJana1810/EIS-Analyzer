@@ -69,6 +69,30 @@ jobs:
           $p = Start-Process -FilePath "dist\EIS Analyzer\EIS Analyzer.exe" -ArgumentList @("--selftest", "`"$f`"") -Wait -PassThru
           Get-Content "$env:TEMP\eisanalyzer_selftest.log"
           if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Start-up time (window ready), and comparison with the latest release
+        shell: pwsh
+        run: |
+          $env:EISANALYZER_STARTUP_TIME = "1"
+          Remove-Item "$env:TEMP\eisanalyzer_startup.log" -ErrorAction SilentlyContinue
+          foreach ($i in 1..3) {
+            $t = Measure-Command { Start-Process -FilePath "dist\EIS Analyzer\EIS Analyzer.exe" -Wait }
+            "this build, launch $i (process start to exit after window ready): {0:N2} s" -f $t.TotalSeconds
+          }
+          Get-Content "$env:TEMP\eisanalyzer_startup.log"
+          Remove-Item Env:\EISANALYZER_STARTUP_TIME
+          # same machine, same task (--selftest on the synthetic spectrum): this build vs the latest release
+          $f = (Resolve-Path examples\synthetic_spectrum.csv).Path
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern "EIS-Analyzer-Windows-portable.zip" --dir prev 2>$null
+          if (Test-Path prev\EIS-Analyzer-Windows-portable.zip) {
+            Expand-Archive prev\EIS-Analyzer-Windows-portable.zip -DestinationPath prev
+            "files: latest release {0}, this build {1}" -f (Get-ChildItem prev -Recurse -File).Count, (Get-ChildItem "dist\EIS Analyzer" -Recurse -File).Count
+            foreach ($i in 1..2) {
+              foreach ($pair in @(@("latest release", "prev\EIS Analyzer\EIS Analyzer.exe"), @("this build", "dist\EIS Analyzer\EIS Analyzer.exe"))) {
+                $t = Measure-Command { Start-Process -FilePath $pair[1] -ArgumentList @("--selftest", "`"$f`"") -Wait }
+                "self-test run $i, {0}: {1:N2} s" -f $pair[0], $t.TotalSeconds
+              }
+            }
+          }
       - run: choco install innosetup -y --no-progress
       - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\EISAnalyzer.iss'
         shell: pwsh
@@ -80,6 +104,7 @@ jobs:
         run: gh release upload "$TAG" dist/EIS-Analyzer-Setup.exe dist/EIS-Analyzer-Windows-portable.zip --repo "$GITHUB_REPOSITORY" --clobber
       - name: Keep as a build artifact (test builds only, 3 days)
         if: env.TAG == ''
+        continue-on-error: true    # a full artifact quota must not fail a test build
         uses: actions/upload-artifact@v4
         with:
           name: EIS-Analyzer-Windows
@@ -110,6 +135,7 @@ jobs:
         run: gh release upload "$TAG" dist/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
       - name: Keep as a build artifact (test builds only, 3 days)
         if: env.TAG == ''
+        continue-on-error: true    # a full artifact quota must not fail a test build
         uses: actions/upload-artifact@v4
         with:
           name: EIS-Analyzer-macOS-${{ runner.arch }}

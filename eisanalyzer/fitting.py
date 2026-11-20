@@ -37,7 +37,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import least_squares
+
+
+# scipy is imported on first use, not at start-up (it is large: faster app launch)
+
+def least_squares(*args, **kwargs):
+    from scipy.optimize import least_squares as _f
+    return _f(*args, **kwargs)
+
+
 
 from .circuits import Circuit
 

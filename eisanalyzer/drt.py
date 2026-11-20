@@ -43,8 +43,25 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import lsq_linear, minimize_scalar
-from scipy.signal import find_peaks
+
+
+# scipy is imported on first use, not at start-up (it is large: faster app launch)
+
+def lsq_linear(*args, **kwargs):
+    from scipy.optimize import lsq_linear as _f
+    return _f(*args, **kwargs)
+
+
+def minimize_scalar(*args, **kwargs):
+    from scipy.optimize import minimize_scalar as _f
+    return _f(*args, **kwargs)
+
+
+def find_peaks(*args, **kwargs):
+    from scipy.signal import find_peaks as _f
+    return _f(*args, **kwargs)
+
+
 
 FWHM_GAUSS = 2.0 * np.sqrt(np.log(2.0))  # FWHM of exp(-x^2)
 

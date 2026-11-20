@@ -18,7 +18,15 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy.signal import savgol_filter
+
+
+# scipy is imported on first use, not at start-up (it is large: faster app launch)
+
+def savgol_filter(*args, **kwargs):
+    from scipy.signal import savgol_filter as _f
+    return _f(*args, **kwargs)
+
+
 
 
 # --------------------------------------------------------------------------
