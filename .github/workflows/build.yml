@@ -26,9 +26,36 @@ jobs:
       - run: pip install -r requirements-lock.txt pytest galvani impedance pyDRTtools cvxopt scikit-learn PyQt5
       # tests that need private .mpr files are skipped automatically
       - run: QT_QPA_PLATFORM=offscreen pytest -q -rs
-  windows:
+  # A release is assembled without Actions artifact storage (which has a quota):
+  # a draft release is created first, each build uploads its files straight to it,
+  # and the draft is published only when every build and self-test has passed.
+  prepare:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: test
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release || github.ref_name }}
+    steps:
+      - name: Create draft release
+        run: |
+          state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$state" = "false" ]; then echo "$TAG is already published - not touching it"; exit 1; fi
+          if [ "$state" = "true" ]; then gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes; echo "replaced an unpublished draft"; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "EIS Analyzer $TAG" --generate-notes --notes "$NOTES"
+        env:
+          NOTES: |
+            **Windows:** download `EIS-Analyzer-Setup.exe` and run it (or unzip `EIS-Analyzer-Windows-portable.zip` and start `EIS Analyzer.exe`).
+            **macOS (Apple silicon):** download the `.dmg`, open it and drag the app to Applications.
+            No Python needed. The app is not code-signed: on Windows click *More info → Run anyway*; on macOS right-click → *Open* the first time.
+  windows:
+    needs: [test, prepare]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,18 +74,29 @@ jobs:
         shell: pwsh
       - run: Compress-Archive -Path "dist\EIS Analyzer" -DestinationPath "dist\EIS-Analyzer-Windows-portable.zip"
         shell: pwsh
-      - uses: actions/upload-artifact@v4
+      - name: Upload to the draft release
+        if: env.TAG != ''
+        shell: bash
+        run: gh release upload "$TAG" dist/EIS-Analyzer-Setup.exe dist/EIS-Analyzer-Windows-portable.zip --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Keep as a build artifact (test builds only, 3 days)
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
         with:
           name: EIS-Analyzer-Windows
+          retention-days: 3
           path: |
             dist/EIS-Analyzer-Setup.exe
             dist/EIS-Analyzer-Windows-portable.zip
   macos:
-    needs: test
+    needs: [test, prepare]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       matrix:
         os: [macos-15]   # Apple silicon (the macos-14 runner is no longer accepted by GitHub)
     runs-on: ${{ matrix.os }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,27 +105,28 @@ jobs:
       - run: pyinstaller EISAnalyzer.spec --noconfirm
       - run: QT_QPA_PLATFORM=offscreen "dist/EIS Analyzer.app/Contents/MacOS/EIS Analyzer" --selftest examples/synthetic_spectrum.csv
       - run: hdiutil create -volname "EIS Analyzer" -srcfolder "dist/EIS Analyzer.app" -ov -format UDZO "dist/EIS-Analyzer-macOS-${{ runner.arch }}.dmg"
-      - uses: actions/upload-artifact@v4
+      - name: Upload to the draft release
+        if: env.TAG != ''
+        run: gh release upload "$TAG" dist/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Keep as a build artifact (test builds only, 3 days)
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
         with:
           name: EIS-Analyzer-macOS-${{ runner.arch }}
+          retention-days: 3
           path: dist/*.dmg
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+    if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.release != '') }}
     needs: [windows, macos]
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release || github.ref_name }}
     steps:
-      - uses: actions/download-artifact@v4
-        with: {path: artifacts}
-      - run: find artifacts -type f -exec ls -la {} \;
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.release || github.ref_name }}
-          target_commitish: ${{ github.sha }}
-          name: EIS Analyzer ${{ inputs.release || github.ref_name }}
-          files: artifacts/**/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          body: |
-            **Windows:** download `EIS-Analyzer-Setup.exe` and run it (or unzip `EIS-Analyzer-Windows-portable.zip` and start `EIS Analyzer.exe`).
-            **macOS (Apple silicon):** download the `.dmg`, open it and drag the app to Applications.
-            No Python needed. The app is not code-signed: on Windows click *More info → Run anyway*; on macOS right-click → *Open* the first time.
+      - name: Check all files are attached, then publish
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name)  \(.size)"' | tee assets.txt
+          for f in EIS-Analyzer-Setup.exe EIS-Analyzer-Windows-portable.zip EIS-Analyzer-macOS-ARM64.dmg; do
+            grep -q "^$f " assets.txt || { echo "missing $f"; exit 1; }
+          done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
