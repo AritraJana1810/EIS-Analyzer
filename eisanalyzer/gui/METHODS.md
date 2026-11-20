@@ -18,6 +18,9 @@
   * **Re(Z) < 0.** A passive cell cannot have a negative real impedance, so such points are flagged.
   * **Possible short.** Cell voltage |Ewe| < 10 mV together with |Z| < 5 Ω and phase < 45° at all frequencies is flagged as a possible short circuit.
 * **Harmonic analysis.** If EC-Lab recorded it, THD, NSD and NSR (in %) for Ewe and I are shown alongside the KK test. High THD means a non-linear response; high NSR means a noise-dominated measurement.
+* **Charge / discharge spectra.** Each spectrum is labelled by the direction of its mean DC current ⟨I⟩, using EC-Lab's convention (I > 0 = oxidation at the WE = "charge"; for a Si/graphite electrode vs Li this is delithiation). |⟨I⟩| below 1 % of the file's max |I| counts as rest. Spectra are numbered 1…N within each direction, and can be selected as "charge spectra" or "discharge spectra".
+  * **Charge since last current reversal** (Q_step) is |∫I dt| from the last change of current sign to the first point of the spectrum. Rests do not reset it; a reversal does.
+  * Validation: on a synthetic single-sine DEIS record (discharge, rest, charge) the labels, the numbering and Q_step are exact (`tests/test_io.py`). On a real NMC811 Modulo Bat file with 275 spectra, the 149 discharge and 126 charge spectra coincide with EC-Lab's own sequence and half-cycle counters, and Q_step agrees with EC-Lab's "Q charge or discharge" column within 1.6 µA h (0.13 % of 1.23 mA h).
 * **Charge passed** is computed by the trapezoidal integral of ⟨I⟩ over time across the whole file, in mA h.
 
 ### 1b. Time-domain data and capacity

@@ -345,10 +345,30 @@ def split_spectra(f: EISFile, channel: str, method: str = "auto") -> list[Spectr
         dq = np.r_[0.0, 0.5 * (i_ma[1:] + i_ma[:-1]) * np.diff(t)] / 3600.0  # mA h
         q_cum = np.nancumsum(dq)
 
+    # direction of the DC current (EC-Lab convention: I > 0 = oxidation at the
+    # WE = "charge"), and the charge passed since the current last reversed
+    rev_start = None
+    i_thr = None
+    if icol:
+        i_full = d[icol].to_numpy(float) * (1e3 if f.units.get(icol) == "A" else 1.0)
+        imax = np.nanmax(np.abs(i_full)) if np.any(np.isfinite(i_full)) else 0.0
+        if imax > 0:
+            i_thr = DIRECTION_THRESHOLD * imax
+            sg = np.where(i_full > i_thr, 1, np.where(i_full < -i_thr, -1, 0))
+            # carry the last non-zero sign through rests: a rest does not end a step
+            idx = np.where(sg != 0, np.arange(len(sg)), 0)
+            np.maximum.accumulate(idx, out=idx)
+            ff = np.where(sg[idx] != 0, sg[idx], 0)
+            change = np.r_[0, np.where(ff[1:] != ff[:-1])[0] + 1]
+            rev_start = np.zeros(len(ff), int)
+            rev_start[change] = change
+            np.maximum.accumulate(rev_start, out=rev_start)
+
     ewe = _first_present(sub, ["<Ewe>", "Ewe"])
     ece = _first_present(sub, ["<Ece>", "Ece"])
     cur = _first_present(sub, ["<I>", "I"])
     out = []
+    dir_count = {1: 0, -1: 0, 0: 0}
     for k, (s, e) in enumerate(zip(starts, ends), start=1):
         seg = sub.iloc[s:e]
         meta = {"n_points": int(e - s)}
@@ -368,9 +388,23 @@ def split_spectra(f: EISFile, channel: str, method: str = "auto") -> list[Spectr
             meta["I_mA"] = float(np.nanmean(seg[cur])) * (1e3 if f.units.get(cur) == "A" else 1.0)
         if q_cum is not None:
             meta["Q_cum_mAh"] = float(q_cum[rows[s]])
+        if cur and i_thr is not None:
+            i_m = meta["I_mA"]
+            direction = 1 if i_m > i_thr else (-1 if i_m < -i_thr else 0)
+            dir_count[direction] += 1
+            meta["direction"] = direction
+            meta["direction #"] = dir_count[direction]
+            if q_cum is not None and rev_start is not None and direction != 0:
+                r0 = rows[s]
+                meta["Q_step_mAh"] = float(abs(q_cum[r0] - q_cum[rev_start[r0]]))
         extra = {c: seg[c].to_numpy(float).copy() for c in HARMONIC_COLUMNS if c in seg}
         out.append(Spectrum(k, freq[s:e].copy(), Zall[rows[s:e]].copy(), meta, f.name, extra))
     return out
+
+
+# |<I>| above this fraction of the file's max |I| counts as charge / discharge
+DIRECTION_THRESHOLD = 0.01
+DIRECTION_NAMES = {1: "charge", -1: "discharge", 0: "rest"}
 
 
 # EC-Lab harmonic analysis (all in %): total harmonic distortion, noise-to-signal
@@ -427,9 +461,15 @@ def parse_selection(text: str, available: list[int]) -> list[int]:
 
 
 def select_spectra(spectra: list[Spectrum], text: str, by: str = "index") -> list[Spectrum]:
-    """Select spectra by sequential index (``by="index"``) or by an EC-Lab
-    counter stored in ``meta`` (e.g. ``by="cycle number"``)."""
-    if by == "index":
+    """Select spectra by sequential index (``by="index"``), by an EC-Lab
+    counter stored in ``meta`` (e.g. ``by="cycle number"``), or among the
+    spectra recorded during charge / discharge / rest only (``by="charge"`` etc.;
+    the numbers then count those spectra 1…N in time order)."""
+    if by in ("charge", "discharge", "rest"):
+        want = {v: k for k, v in DIRECTION_NAMES.items()}[by]
+        spectra = [s for s in spectra if s.meta.get("direction") == want]
+        keys = [s.meta.get("direction #") for s in spectra]
+    elif by == "index":
         keys = [s.index for s in spectra]
     else:
         keys = [s.meta.get(by) for s in spectra]
@@ -452,6 +492,8 @@ def spectra_table(spectra: list[Spectrum]) -> pd.DataFrame:
     rows = []
     for s in spectra:
         r = {"spectrum #": s.index}
+        if "direction" in s.meta:
+            r["step"] = DIRECTION_NAMES[s.meta["direction"]]
         r.update(s.meta)
         r["f_max (Hz)"] = float(s.freq.max())
         r["f_min (Hz)"] = float(s.freq.min())

@@ -97,6 +97,8 @@ class ComparePage(Page):
         self.inspector.addWidget(self.spec)
         self.sel_by = QComboBox()
         self.sel_by.addItem("by spectrum # (1…N)", "index")
+        self.sel_by.addItem("among charge spectra (I > 0)", "charge")
+        self.sel_by.addItem("among discharge spectra (I < 0)", "discharge")
         self.sel_by.addItem("by EC-Lab cycle number", "cycle number")
         self.sel_by.addItem("by EC-Lab half cycle", "half cycle")
         self.sel_by.addItem("by EC-Lab z cycle", "z cycle")
@@ -653,7 +655,7 @@ class ComparePage(Page):
         return {"checked": [n for n, _ in self.chosen()],
                 "labels": {self.files.item(i).data(Qt.UserRole): self.files.item(i).text() for i in range(self.files.count())},
                 "kind": self.kind.currentData(), "channel": self.channel.currentIndex(), "spec": self.spec.text(),
-                "sel_by": self.sel_by.currentIndex(), "cycles": self.cycles.text(),
+                "sel_by": self.sel_by.currentData(), "cycles": self.cycles.text(),
                 "common_lambda": self.sw_common.isChecked(), "logy": self.sw_logy.isChecked(),
                 "peaks": self.sw_peaks.isChecked()}
 
@@ -670,8 +672,12 @@ class ComparePage(Page):
             old = ["nyqZ", "nyqY", "bode", "drt", "EQ", "dqdv", "cycles"]
             k = old[k] if 0 <= k < len(old) else "nyqZ"
         self.kind.setCurrentIndex(max(self.kind.findData(k), 0))
-        for w, key in ((self.channel, "channel"), (self.sel_by, "sel_by")):
-            w.setCurrentIndex(s.get(key, 0))
+        self.channel.setCurrentIndex(s.get("channel", 0))
+        sb = s.get("sel_by", "index")
+        if isinstance(sb, int):      # projects saved by v0.2.x stored the index of the old list
+            old = ["index", "cycle number", "half cycle", "z cycle"]
+            sb = old[sb] if 0 <= sb < len(old) else "index"
+        self.sel_by.setCurrentIndex(max(self.sel_by.findData(sb), 0))
         self.spec.setText(s.get("spec", "1"))
         self.cycles.setText(s.get("cycles", "all"))
         self.sw_common.setChecked(s.get("common_lambda", True))

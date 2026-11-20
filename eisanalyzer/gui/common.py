@@ -19,6 +19,8 @@ def spectrum_colors(spectra, key):
     v = np.array([meta_value(s, key) for s in spectra], float)
     if len(v) == 0:
         return [], v, None
+    if key == "direction":           # categorical: charge / discharge / rest
+        return [DIRECTION_COLORS.get(x, "#8E8E93") for x in v], v, (-1.0, 1.0)
     if len(v) == 1:
         return [theme.SERIES[0]], v, None
     cmap = mpl.colormaps["viridis"]
@@ -31,8 +33,20 @@ def spectrum_colors(spectra, key):
     return [cmap(0.05 + 0.9 * x) for x in t], v, rng
 
 
+DIRECTION_COLORS = {1.0: "#007AFF", -1.0: "#FF9500", 0.0: "#8E8E93"}
+
+
 def add_colorbar(fig, ax, key, rng):
     if rng is None:
+        return
+    if key == "direction":           # two or three fixed colours: a small legend, not a colour bar
+        from matplotlib.lines import Line2D
+        h = [Line2D([], [], color=c, lw=2, marker="o", ms=4, label=t)
+             for c, t in ((DIRECTION_COLORS[1.0], "charge (I > 0)"), (DIRECTION_COLORS[-1.0], "discharge (I < 0)"),
+                          (DIRECTION_COLORS[0.0], "rest"))]
+        # a figure-level legend, so the page's own spectrum legend does not replace it
+        fig.legend(handles=h, loc="lower right", bbox_to_anchor=(0.99, 0.01), bbox_transform=ax.transAxes,
+                   fontsize=8, framealpha=0.85)
         return
     import matplotlib as mpl
     from matplotlib.cm import ScalarMappable

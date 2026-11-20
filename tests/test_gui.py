@@ -158,3 +158,36 @@ def test_gui_compare_drt_and_fits_between_files(tmp_path):
     _, _, res = load_project(p)
     assert len(res["compare_fits"]) == 4 and len(res["compare_drt"]) == 4
     w.close()
+
+
+F811 = os.path.join(ROOT, "sample_data", "10_27_26_channel_1_2_PCNMC811_4_6V_DEIS_single_sine_channel_10_C10.mpr")
+
+
+@pytest.mark.skipif(not os.path.exists(F811), reason="sample data not present")
+def test_gui_charge_discharge_selection():
+    app = QtW.QApplication.instance() or QtW.QApplication([])
+    from PySide6.QtCore import QSettings
+    QSettings("EISAnalyzer", "EISAnalyzer").clear()
+    from eisanalyzer.gui.main_window import MainWindow
+    w = MainWindow()
+    w.show()
+    w.load_paths([F811])
+    _wait(app)
+    sb = w.sidebar
+    opts = [sb.select_by.itemData(i) for i in range(sb.select_by.count())]
+    assert "charge" in opts and "discharge" in opts
+    assert sb.sw_all.isChecked()
+    sb.select_by.setCurrentIndex(sb.select_by.findData("charge"))   # with "All cycles" on
+    app.processEvents()
+    assert len(w.state.selected) == 126 and all(s.meta["direction"] == 1 for s in w.state.selected)
+    assert sb.list.item(0).text().startswith("#150  chg")
+    sb.select_by.setCurrentIndex(sb.select_by.findData("discharge"))
+    app.processEvents()
+    assert len(w.state.selected) == 149 and sb.list.item(0).text().startswith("#1  dis")
+    sb.select_by.setCurrentIndex(sb.select_by.findData("index"))
+    app.processEvents()
+    assert len(w.state.selected) == 275
+    dp = w.data_page
+    keys = [dp.color_by.itemData(i) for i in range(dp.color_by.count())]
+    assert "direction" in keys and "Q_step_mAh" in keys
+    w.close()

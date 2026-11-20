@@ -2,6 +2,7 @@ import os
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -239,3 +240,75 @@ def test_time_series_cell_voltage_and_units(tmp_path):
 def test_admittance():
     Z = np.array([2 - 1j, 10 + 0j])
     np.testing.assert_allclose(io.admittance(Z), [1 / (2 - 1j), 0.1])
+
+
+# --------------------------------------------------------------------------
+# Spectra recorded during charge and discharge in one file
+# --------------------------------------------------------------------------
+def _dc_eis_file():
+    """Synthetic single-sine DEIS: CC rows and 10-point spectra on top of a DC
+    current. Discharge (-0.1 mA, 3 spectra), rest (1 PEIS at I = 0), charge
+    (+0.1 mA, 2 spectra), with 10 s sampling."""
+    from eisanalyzer.io import EISFile
+    f = np.logspace(4, -1, 10)
+    rows = []
+    t = 0.0
+
+    def block(i_ma, n_cc, n_eis):
+        nonlocal t
+        for _ in range(n_eis):
+            for _ in range(n_cc):
+                rows.append({"time": t, "I": i_ma, "freq": 0.0, "Re(Z)": np.nan, "-Im(Z)": np.nan})
+                t += 10.0
+            for fk in f:
+                rows.append({"time": t, "I": i_ma, "freq": fk, "Re(Z)": 5.0, "-Im(Z)": 1.0})
+                t += 10.0
+    block(-0.1, 36, 3)
+    block(0.0, 10, 1)
+    block(0.1, 36, 2)
+    df = pd.DataFrame(rows)
+    return EISFile("synthetic.mpr", df, {"I": "mA", "time": "s"}, "MB", {})
+
+
+def test_charge_discharge_spectra_detected():
+    from eisanalyzer.io import select_spectra, spectra_table, split_spectra
+    sp = split_spectra(_dc_eis_file(), "WE (Ewe/I)", "sweep")
+    assert [s.meta["direction"] for s in sp] == [-1, -1, -1, 0, 1, 1]
+    assert [s.meta["direction #"] for s in sp] == [1, 2, 3, 1, 1, 2]
+    assert list(spectra_table(sp)["step"]) == ["discharge"] * 3 + ["rest"] + ["charge"] * 2
+    # charge since the last reversal, at the first point of each spectrum (mA h):
+    # n x (36 CC + 10 EIS rows) x 10 s plus the 36 CC rows of this spectrum, at 0.1 mA
+    q = [s.meta.get("Q_step_mAh") for s in sp]
+    per = 0.1 * 460 / 3600.0
+    np.testing.assert_allclose(q[:3], [0.1 * 360 / 3600 + k * per for k in range(3)], rtol=1e-3)
+    assert q[3] is None                                    # no Q for a rest spectrum
+    # the rest does not end a step; charge counting restarts at the reversal
+    np.testing.assert_allclose(q[4:], [0.1 * 360 / 3600 + k * per for k in range(2)], rtol=1e-3)
+    assert [s.index for s in select_spectra(sp, "all", "charge")] == [5, 6]
+    assert [s.index for s in select_spectra(sp, "last", "discharge")] == [3]
+    assert [s.index for s in select_spectra(sp, "all", "rest")] == [4]
+    assert [s.index for s in select_spectra(sp, "2", "charge")] == [6]
+
+
+F811 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sample_data",
+                    "10_27_26_channel_1_2_PCNMC811_4_6V_DEIS_single_sine_channel_10_C10.mpr")
+
+
+@pytest.mark.skipif(not os.path.exists(F811), reason="sample data not present")
+def test_charge_discharge_spectra_real_mb_file():
+    """NMC811 single-sine DEIS (Modulo Bat): discharge then charge spectra in one
+    file. Labels agree with EC-Lab's sequence/half-cycle counters, and the
+    charge since reversal with EC-Lab's own 'Q charge or discharge' column."""
+    from eisanalyzer.io import load_file, select_spectra, split_spectra
+    ef = load_file(F811)
+    sp = split_spectra(ef, "WE (Ewe/I)", "auto")
+    assert len(sp) == 275
+    dis, chg = select_spectra(sp, "all", "discharge"), select_spectra(sp, "all", "charge")
+    assert len(dis) == 149 and len(chg) == 126
+    assert {s.meta["Ns"] for s in dis} == {5} and {s.meta["half cycle"] for s in dis} == {1}
+    assert {s.meta["Ns"] for s in chg} == {9} and {s.meta["half cycle"] for s in chg} == {2}
+    d = ef.data
+    t, qref = d["time"].to_numpy(), d["Q charge or discharge"].to_numpy()
+    ref = np.array([abs(qref[np.searchsorted(t, s.meta["time_start_s"])]) for s in sp])
+    q = np.array([s.meta["Q_step_mAh"] for s in sp])
+    assert np.max(np.abs(q - ref)) < 0.005 * q.max()

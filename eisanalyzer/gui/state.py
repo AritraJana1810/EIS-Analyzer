@@ -19,7 +19,22 @@ META_LABELS = {
     "I_mA": "⟨I⟩ (mA)",
     "time_h": "Time (h)",
     "Q_cum_mAh": "Net charge passed, ∫I dt (mA h)",
+    "Q_step_mAh": "Charge since last current reversal (mA h)",
+    "direction": "Current direction (+1 charge, −1 discharge)",
 }
+
+# "Select by" options for spectra recorded during charge / discharge / rest
+DIRECTION_SELECT = [("charge", "Charge spectra (I > 0)"), ("discharge", "Discharge spectra (I < 0)"),
+                    ("rest", "Rest spectra (I ≈ 0)")]
+
+
+def direction_options(spectra):
+    """Select-by entries for the current directions present in *spectra*."""
+    present = {s.meta.get("direction") for s in spectra}
+    want = {"charge": 1, "discharge": -1, "rest": 0}
+    if len(present - {None}) < 2:          # only one direction: nothing to separate
+        return []
+    return [(k, t) for k, t in DIRECTION_SELECT if want[k] in present]
 
 CHANNEL_SHORT = {"WE (Ewe/I)": "WE", "CE (Ece/I)": "CE", "Cell (WE-CE)": "Cell"}
 

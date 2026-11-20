@@ -21,7 +21,7 @@ from .page_fit import FitPage
 from .page_kk import KKPage
 from .page_cycling import CyclingPage
 from .page_compare import ComparePage
-from .state import CHANNEL_SHORT, AppState, Task, run_task
+from .state import CHANNEL_SHORT, AppState, Task, direction_options, run_task
 from .widgets import SegmentedControl, Switch, button, icon, label, primary_button, section_header
 
 FILE_FILTER = "EIS data or project (*.mpr *.mpt *.csv *.txt *.eisproj);;BioLogic binary (*.mpr);;EC-Lab text (*.mpt);;All files (*)"
@@ -184,6 +184,8 @@ class Sidebar(QWidget):
         self.select_by.clear()
         self.select_by.addItem("Spectrum # (1…N)", "index")
         if st.spectra_all:
+            for k, t in direction_options(st.spectra_all):
+                self.select_by.addItem(t, k)
             for c in ("cycle number", "half cycle", "z cycle"):
                 if c in st.spectra_all[0].meta:
                     self.select_by.addItem(f"EC-Lab {c}", c)
@@ -199,7 +201,9 @@ class Sidebar(QWidget):
                 extra.append(f"{s.meta['Ewe_V']:.3f} V")
             if "Ece_V" in s.meta:
                 extra.append(f"{s.meta['Ece_V']:.3f} V")
-            it = QListWidgetItem(dot_icon(c), f"#{s.index}" + ("     " + " · ".join(extra) if extra else ""))
+            tag = {1: "  chg", -1: "  dis", 0: "  rest"}.get(s.meta.get("direction"), "") \
+                if len({x.meta.get("direction") for x in st.spectra_all}) > 1 else ""
+            it = QListWidgetItem(dot_icon(c), f"#{s.index}{tag}" + ("     " + " · ".join(extra) if extra else ""))
             it.setData(Qt.UserRole, s.index)
             it.setToolTip("\n".join(f"{k}: {v:.5g}" if isinstance(v, float) else f"{k}: {v}" for k, v in s.meta.items()))
             self.list.addItem(it)
@@ -265,7 +269,7 @@ class Sidebar(QWidget):
         if self._busy:
             return
         self.win.state.select_by = self.select_by.itemData(i)
-        self._apply_sel()
+        self._apply_sel(True)          # re-select even if the text ("all") is unchanged
 
     def _apply_sel(self, *_):
         st = self.win.state
