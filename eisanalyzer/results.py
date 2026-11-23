@@ -136,3 +136,98 @@ def merge_kk_batch(old: dict | None, new: dict):
     items = merge_by_index([(s.index, s, r) for s, r in zip(old["spectra"], old["results"])],
                            [(s.index, s, r) for s, r in zip(new["spectra"], new["results"])])
     return dict(new, spectra=[s for _, s, _ in items], results=[r for _, _, r in items]), ""
+
+
+# --------------------------------------------------------------------------- quality summaries (reports)
+NRMSE_FACTOR = 2.0      # a fit is flagged when its NRMSE exceeds this multiple of the batch median
+MAX_LISTED = 15         # at most this many problem spectra are listed (worst first)
+
+
+def _by_step(df, col, fmt):
+    """'charge: …; discharge: …' or a single value when there is no step column."""
+    if "step" not in df.columns or df["step"].nunique() <= 1:
+        return fmt(df[col])
+    return "; ".join(f"{k}: {fmt(g[col])}" for k, g in df.groupby("step", sort=False) if k)
+
+
+def _q(x):
+    x = x.dropna()
+    return (f"median {x.median():.3g} %, 90th percentile {x.quantile(0.9):.3g} %, max {x.max():.3g} %"
+            if len(x) else "—")
+
+
+def fit_quality(table: pd.DataFrame):
+    """(summary dict, problems DataFrame) for a batch-fit table.
+
+    Problems: fit not converged; a parameter at a bound; NRMSE > NRMSE_FACTOR x
+    the batch median.  Sorted worst (highest NRMSE) first, at most MAX_LISTED."""
+    t = table.copy()
+    med = float(t["NRMSE (%)"].median())
+    groups = {}                      # reason -> [(index, meta)]
+    reasons = []
+    for _, r in t.iterrows():
+        why = []
+        if not bool(r.get("converged", True)):
+            why.append("not converged")
+        if isinstance(r.get("at bound"), str) and r["at bound"]:
+            why += [f"{p} at bound" for p in r["at bound"].split(", ")]
+        if r["NRMSE (%)"] > NRMSE_FACTOR * med:
+            why.append(f"NRMSE > {NRMSE_FACTOR:g}× median")
+        for w in why:
+            groups.setdefault(w, []).append((int(r["spectrum #"]), {"direction": r.get("direction")}))
+        reasons.append(", ".join(why))
+    t["problem"] = reasons
+    bad = t[t["problem"] != ""].sort_values("NRMSE (%)", ascending=False)
+    cols = ["spectrum #"] + [c for c in ("step", "Ewe_V") if c in t] + ["NRMSE (%)", "problem"]
+    summary = {
+        "spectra fitted": describe([(int(r["spectrum #"]), {"direction": r.get("direction")}) for _, r in t.iterrows()]),
+        "NRMSE": _by_step(t, "NRMSE (%)", _q),
+        "spectra flagged": f"{len(bad)} of {len(t)}: not converged, a parameter at a bound, or NRMSE > "
+                           f"{NRMSE_FACTOR:g} × median (= {NRMSE_FACTOR * med:.3g} %)",
+    }
+    for w, items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        summary[f"  {w}"] = describe(items)
+    return summary, bad[cols].head(MAX_LISTED).reset_index(drop=True)
+
+
+def kk_quality(summary_table: pd.DataFrame, threshold_pct: float):
+    """(summary dict, problems DataFrame): spectra whose largest KK residual
+    exceeds the threshold, worst first."""
+    t = summary_table
+    bad = t[t["max |residual| (%)"] > threshold_pct].sort_values("max |residual| (%)", ascending=False)
+    cols = ["spectrum #"] + [c for c in ("step", "Ewe_V") if c in t] + \
+           ["max |residual| (%)", "RMS residual (%)", "valid f_min (Hz)", "valid f_max (Hz)"]
+    summary = {
+        "spectra tested": describe([(int(r["spectrum #"]), {"direction": r.get("direction")}) for _, r in t.iterrows()]),
+        "RMS residual": _by_step(t, "RMS residual (%)", _q),
+        "spectra above threshold": f"{len(bad)} of {len(t)} have a residual > {threshold_pct:g} %"
+                                   + (f": {describe([(int(r['spectrum #']), {'direction': r.get('direction')}) for _, r in bad.iterrows()])}" if len(bad) else ""),
+    }
+    return summary, bad[[c for c in cols if c in t]].head(MAX_LISTED).reset_index(drop=True)
+
+
+def drt_quality(summary_table: pd.DataFrame, at_bound: list):
+    """(summary dict, problems DataFrame) for a DRT batch: lambda at the edge of
+    its search range, or DRT reconstruction NRMSE > NRMSE_FACTOR x median."""
+    t = summary_table.copy()
+    med = float(t["NRMSE DRT (%)"].median())
+    why = []
+    for (_, r), ab in zip(t.iterrows(), at_bound):
+        w = []
+        if ab:
+            w.append("λ at the edge of the search range")
+        if r["NRMSE DRT (%)"] > NRMSE_FACTOR * med:
+            w.append(f"reconstruction NRMSE {r['NRMSE DRT (%)']:.3g} % > {NRMSE_FACTOR:g} × median")
+        why.append("; ".join(w))
+    t["problem"] = why
+    bad = t[t["problem"] != ""].sort_values("NRMSE DRT (%)", ascending=False)
+    lam = t["lambda"]
+    summary = {
+        "spectra": describe([(int(r["spectrum #"]), {"direction": r.get("direction")}) for _, r in t.iterrows()]),
+        "λ": f"{lam.iloc[0]:.3g} (all spectra)" if lam.nunique() == 1 else f"{lam.min():.3g} – {lam.max():.3g}",
+        "R_pol (Ohm)": _by_step(t, "R_pol (Ohm)", lambda x: f"{x.min():.4g} – {x.max():.4g}"),
+        "reconstruction NRMSE": _by_step(t, "NRMSE DRT (%)", _q),
+        "spectra flagged": f"{len(bad)} of {len(t)}",
+    }
+    cols = ["spectrum #"] + [c for c in ("step", "Ewe_V") if c in t] + ["lambda", "NRMSE DRT (%)", "problem"]
+    return summary, bad[cols].head(MAX_LISTED).reset_index(drop=True)

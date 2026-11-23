@@ -189,6 +189,7 @@ class CyclingPage(Page):
         self.cyc_text.editingFinished.connect(self.redraw)
         self.mass.editingFinished.connect(self._mass_changed)
         self.L.editingFinished.connect(self.redraw)
+        self.gitt_used = False
         self.view_switch.currentChanged.connect(self._view_changed)
         state.spectraChanged.connect(self.on_file)
         self._view_changed(0)
@@ -214,6 +215,8 @@ class CyclingPage(Page):
 
     def _view_changed(self, i):
         key = ["curves", "dqdv", "summary", "gitt"][i]
+        if key == "gitt":
+            self.gitt_used = True      # reports include GITT only once it has been looked at
         for k, (w, _) in self.boxes.items():
             w.setVisible(k == key)
         self.redraw()

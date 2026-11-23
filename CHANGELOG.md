@@ -3,6 +3,16 @@
 All notable changes to EIS Analyzer. Each section is also shown as the patch
 notes of the corresponding release on GitHub.
 
+## Unreleased
+
+### Fixed
+- **Reports no longer freeze the app.** On a file with 275 analysed spectra a PDF report took 72 s with the window frozen. It now takes about 10 s and the window stays responsive (longest pause about 1 s), with a progress window. Figures are copied on the main thread and the file is written in the background.
+
+### Changed
+- **Reports are summaries, not per-spectrum tables.** For circuit fit, KK and DRT the report shows the plots, the circuit and settings, the overall fit quality (NRMSE median, 90th percentile and maximum, by charge/discharge) and only the spectra that need attention. Fits are flagged when they did not converge, a parameter ended at a bound, or their NRMSE exceeds 2 × the batch median. Each reason is listed once with the spectra it affects, followed by up to 15 of the worst spectra. Full per-spectrum tables remain in File ▸ Export.
+- Long tables in PDF reports are sampled evenly to at most 40 rows; column widths follow their content.
+- GITT appears in reports only after the GITT view has been opened, and the Comparison section only when two or more files are compared.
+
 ## v0.2.3 — 2026-11-23
 
 ### Fixed

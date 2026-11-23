@@ -88,3 +88,38 @@ def test_drt_and_kk_batches_accumulate():
         return {"spectra": sp, "results": [lin_kk(s.freq, s.Z) for s in sp], "settings": {"c": 0.85}, "data": DATA}
     m, note = merge_kk_batch(kk(SP[:3]), kk(SP[3:]))
     assert note == "" and [s.index for s in m["spectra"]] == [1, 2, 3, 4, 5, 6]
+
+
+def test_fit_quality_flags_and_groups_problems():
+    from eisanalyzer.results import MAX_LISTED, fit_quality
+    n = 30
+    t = pd.DataFrame({"spectrum #": range(1, n + 1), "direction": [-1] * 20 + [1] * 10,
+                      "NRMSE (%)": [1.0] * 25 + [5.0, 6.0, 1.0, 1.0, 1.0],
+                      "converged": [True] * 27 + [False, True, True],
+                      "at bound": [""] * 28 + ["CPE2_a", "CPE2_a, R1"]})
+    t = add_step_column(t)
+    summ, bad = fit_quality(t)
+    # median NRMSE 1 %: #26, #27 above 2x median; #28 not converged; #29, #30 at a bound
+    ids = list(bad["spectrum #"])
+    assert ids[:2] == [27, 26] and sorted(ids[2:]) == [28, 29, 30]      # worst NRMSE first; ties in any order
+    assert summ["spectra flagged"].startswith("5 of 30")
+    assert summ["  CPE2_a at bound"] == "2 charge (#29–30)"
+    assert summ["  R1 at bound"] == "1 charge (#30)"
+    assert summ["  not converged"] == "1 charge (#28)"
+    assert summ["  NRMSE > 2× median"] == "2 charge (#26–27)"
+    assert "discharge: median 1 %" in summ["NRMSE"] and "charge: median 1 %" in summ["NRMSE"]
+    big = pd.DataFrame({"spectrum #": range(1, 101), "NRMSE (%)": [1.0] * 50 + list(np.linspace(3, 9, 50)),
+                        "converged": True, "at bound": ""})
+    _, bad = fit_quality(big)
+    assert len(bad) == MAX_LISTED and bad["NRMSE (%)"].iloc[0] == 9.0      # worst first, capped
+
+
+def test_kk_and_drt_quality():
+    from eisanalyzer.results import drt_quality, kk_quality
+    k = pd.DataFrame({"spectrum #": [1, 2, 3], "max |residual| (%)": [0.5, 3.0, 1.5], "RMS residual (%)": [0.2, 1, 0.5]})
+    summ, bad = kk_quality(k, 1.0)
+    assert list(bad["spectrum #"]) == [2, 3] and summ["spectra above threshold"].startswith("2 of 3")
+    d = pd.DataFrame({"spectrum #": [1, 2, 3], "lambda": [1e-3] * 3, "R_pol (Ohm)": [10, 11, 12],
+                      "NRMSE DRT (%)": [0.5, 0.5, 2.0]})
+    summ, bad = drt_quality(d, [False, True, False])
+    assert list(bad["spectrum #"]) == [3, 2] and summ["λ"] == "0.001 (all spectra)"

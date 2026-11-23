@@ -783,6 +783,9 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ report / batch
     def create_report(self):
+        """Report: figures are captured on the GUI thread (fast), the file is
+        written in the background with a progress window, so the app stays
+        responsive."""
         if not self.state.files:
             return
         base = (self.state.active or "report").rsplit(".", 1)[0]
@@ -792,16 +795,36 @@ class MainWindow(QMainWindow):
             return
         if not fn.lower().endswith((".pdf", ".docx")):
             fn += ".docx" if "docx" in flt else ".pdf"
-        from .reporting import make_report
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        from PySide6.QtWidgets import QProgressDialog
+        from ..report import write_report
+        from .reporting import prepare_blocks
+        prog = QProgressDialog("Collecting figures and tables…", None, 0, 0, self)
+        prog.setWindowTitle("Creating report")
+        prog.setWindowModality(Qt.WindowModal)
+        prog.setMinimumDuration(0)
+        prog.show()
+        QApplication.processEvents()
         try:
-            make_report(self, fn, {"data", "kk", "fit", "drt", "cycling", "compare"})
+            blocks = prepare_blocks(self, {"data", "kk", "fit", "drt", "cycling", "compare"})
         except Exception as e:  # noqa: BLE001
-            QApplication.restoreOverrideCursor()
+            prog.close()
             QMessageBox.warning(self, "Report failed", str(e))
             return
-        QApplication.restoreOverrideCursor()
-        self.show_status(f"Report written: {os.path.basename(fn)}")
+        n_fig = sum(1 for b in blocks if b[0] == "figure")
+        n_tab = sum(1 for b in blocks if b[0] == "table")
+        prog.setLabelText(f"Writing {os.path.basename(fn)} ({n_fig} figures, {n_tab} tables)…")
+        self._report_busy = True
+
+        def done(path):
+            self._report_busy = False
+            prog.close()
+            self.show_status(f"Report written: {os.path.basename(path)} ({n_fig} figures, {n_tab} tables)")
+
+        def fail(m):
+            self._report_busy = False
+            prog.close()
+            QMessageBox.warning(self, "Report failed", m.split("\n\n")[0])
+        run_task(Task(write_report, fn, blocks), done, fail)
 
     def batch_dialog(self):
         from .dialogs import BatchDialog

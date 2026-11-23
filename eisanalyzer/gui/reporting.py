@@ -10,6 +10,7 @@ import pandas as pd
 
 from .. import __version__
 from ..report import write_report
+from ..results import MAX_LISTED, describe, drt_quality, fit_quality, kk_quality
 from . import units
 
 
@@ -28,6 +29,11 @@ def _refs():
     return []
 
 
+def _own(d, common):
+    """Settings of one section without the data settings already listed under Data."""
+    return {k: v for k, v in d.items() if k not in common}
+
+
 def _has_data(card):
     return any(ax.has_data() for ax in card.fig.axes)
 
@@ -40,8 +46,7 @@ def build_blocks(win, sections):
     if st.ef is not None and "data" in sections and st.selected:
         B += [("figure", win.data_page.nyq.fig, f"{win.data_page.nyq.title_label.text()} of the selected spectra."),
               ("figure", win.data_page.bode.fig, f"{win.data_page.bode.title_label.text()} of the selected spectra.")]
-        from .. import io as eio
-        B.append(("table", eio.spectra_table(st.selected), "Selected spectra"))
+        B.append(("kv", {"spectra in this report": describe(st.selected)}))
     if "kk" in sections:
         kp = win.kk_page
         s, r = kp._shown()
@@ -51,8 +56,10 @@ def build_blocks(win, sections):
                 B.append(("figure", kp.resid.fig, f"Lin-KK residuals of spectrum #{s.index} (M = {r.M}, μ = {r.mu:.2f})."))
             b = kp.batch.get(st.key())
             if b:
-                B += [("figure", kp.trend.fig, "KK residuals across spectra."),
-                      ("table", kp._summary(*b), "Lin-KK results")]
+                summ, bad = kk_quality(kp._summary(*b), kp.thr.value())
+                B += [("figure", kp.trend.fig, "KK residuals across spectra."), ("kv", summ)]
+                if len(bad):
+                    B.append(("table", bad, f"Largest KK residuals (up to {MAX_LISTED} worst spectra)"))
     if "fit" in sections:
         fp = win.fit_page
         r = fp._shown_result()
@@ -67,9 +74,11 @@ def build_blocks(win, sections):
                       ("figure", fp.resid.fig, "Residuals and Bode plot of the fit."),
                       ("table", fp.res_model.df(), "Fitted parameters (± linearised standard error)")]
             if bf:
-                B += [("figure", fp.trends.fig, "Fitted parameters across spectra."),
-                      ("table", bf["table"][["spectrum #"] + bf["results"][0].names + ["NRMSE (%)", "at bound"]],
-                       f"Batch fit, circuit {bf['circuit']}")]
+                summ, bad = fit_quality(bf["table"])
+                B += [("figure", fp.trends.fig, f"Fitted parameters across spectra (circuit {bf['circuit']})."),
+                      ("kv", {"circuit": bf["circuit"], **summ})]
+                if len(bad):
+                    B.append(("table", bad, f"Spectra that do not fit well (up to {MAX_LISTED}, highest NRMSE first)"))
             if fp.suggestions:
                 B.append(("table", fp.suggestions[1].table().drop(columns=["description"]),
                           "Smart circuit suggestion (ranked by BIC)"))
@@ -78,14 +87,15 @@ def build_blocks(win, sections):
         s, r = dp._shown()
         b = dp._batch()
         if r is not None or b:
-            B += [("heading", "Distribution of relaxation times"), ("kv", dp._info())]
+            B += [("heading", "Distribution of relaxation times"), ("kv", _own(dp._info(), st.info()))]
             if r is not None:
                 B += [("figure", dp.gamma.fig, f"DRT of spectrum #{s.index} (λ = {r.lam:.3g}, {r.lam_method})."),
                       ("figure", dp.recon.fig, "Data and DRT reconstruction.")]
             if b:
-                B += [("figure", dp.overlay.fig, "DRT of all computed spectra."),
-                      ("table", dp._summary()[["spectrum #", "lambda", "R_inf (Ohm)", "R_pol (Ohm)", "NRMSE DRT (%)",
-                                               "n_peaks"]], "DRT summary")]
+                summ, bad = drt_quality(dp._summary(), [r.lam_at_bound for r in b["results"]])
+                B += [("figure", dp.overlay.fig, "DRT of all computed spectra."), ("kv", summ)]
+                if len(bad):
+                    B.append(("table", bad, f"DRT spectra to check (up to {MAX_LISTED})"))
                 tr = dp._tracks()
                 if len(tr):
                     dp.draw_tracks()
@@ -94,24 +104,26 @@ def build_blocks(win, sections):
         cp = win.cycling_page
         view0 = cp.view_switch.currentIndex()
         cards = [(cp.plot, "Cycling data"), (cp.dq_plot, "Differential capacity"),
-                 (cp.cs_plot, "Cycle summary"), (cp.g_plot, "GITT")]
+                 (cp.cs_plot, "Cycle summary")]
+        if cp.gitt_used:               # GITT only if the user looked at it (meaningless for other experiments)
+            cards.append((cp.g_plot, "GITT"))
         added = False
         for i, (card, title) in enumerate(cards):
             cp.view_switch.setCurrentIndex(i)
             if _has_data(card):
                 if not added:
-                    B += [("heading", "Cycling"), ("kv", cp._info())]
+                    B += [("heading", "Cycling"), ("kv", _own(cp._info(), st.info()))]
                     added = True
                 B.append(("figure", card.fig, title + "."))
         cp.view_switch.setCurrentIndex(view0)
         cs = cp._summary()
         if len(cs):
             B.append(("table", cs, "Cycle summary"))
-        g = cp._gitt()
+        g = cp._gitt() if cp.gitt_used else []
         if len(g):
             B.append(("table", g[["pulse", "t_start (h)", "E_relaxed_after (V)", "tau (s)", "D (cm2 s-1)",
                                   "R2 E vs sqrt(t)", "D tau / L2"]], "GITT"))
-    if "compare" in sections and win.compare_page.chosen():
+    if "compare" in sections and len(win.compare_page.chosen()) >= 2:   # a comparison needs two files
         cpg = win.compare_page
         B += [("heading", "Comparison"), ("kv", cpg._info()),
               ("figure", cpg.plot.fig, cpg.plot.title_label.text() + ".")]
@@ -133,15 +145,42 @@ def build_blocks(win, sections):
     return B
 
 
-def make_report(win, path, sections):
+def prepare_blocks(win, sections):
+    """GUI-thread part of a report: collect the content and take a detached copy
+    of every figure (in the light theme), to be rendered in the worker.  The result can be written by
+    :func:`eisanalyzer.report.write_report` in a worker thread."""
+    from ..report import FigureCopy
     prev = win.appearance
     switched = win.effective_scheme(prev) == "dark"
     if switched:                       # render figures in the light theme
         win._apply_appearance("light", save=False)
     try:
         blocks = build_blocks(win, sections)
-        write_report(path, blocks)
+        from PySide6.QtWidgets import QApplication
+        out = []
+        for b in blocks:
+            if b[0] == "figure":
+                b = (b[0], _copy(b[1], FigureCopy), *b[2:])
+                QApplication.processEvents()          # keep the window (and progress dialog) painting
+            out.append(b)
+        blocks = out
     finally:
         if switched:
             win._apply_appearance(prev, save=False)
+    return blocks
+
+
+def _copy(fig, FigureCopy):
+    """Detached copy for the worker thread; if a figure cannot be copied, it is
+    rendered here instead (slower, but always correct)."""
+    try:
+        return FigureCopy(fig)
+    except Exception:  # noqa: BLE001
+        from ..report import figure_png
+        return figure_png(fig)
+
+
+def make_report(win, path, sections):
+    """Synchronous version (self-test, scripts)."""
+    write_report(path, prepare_blocks(win, sections))
     return path

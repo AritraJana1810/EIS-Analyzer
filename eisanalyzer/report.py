@@ -25,6 +25,56 @@ def _fmt(v):
     return str(v)
 
 
+PDF_MAX_ROWS = 40     # longer tables are sampled evenly in PDF reports (full tables: Excel export / Word)
+
+
+class FigureCopy:
+    """A detached copy of a matplotlib Figure (pickled).  Taken on the GUI
+    thread in milliseconds, it can be rendered in a worker thread without
+    touching the figure shown on screen."""
+
+    def __init__(self, fig):
+        import pickle
+        self.data = pickle.dumps(fig)
+
+    def figure(self):
+        import pickle
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        fig = pickle.loads(self.data)
+        FigureCanvasAgg(fig)
+        return fig
+
+
+def figure_png(src, dpi=200) -> bytes:
+    """PNG bytes of a matplotlib Figure, a :class:`FigureCopy`, or the bytes themselves."""
+    if isinstance(src, (bytes, bytearray)):
+        return bytes(src)
+    if isinstance(src, FigureCopy):
+        src = src.figure()
+    buf = _io.BytesIO()
+    src.savefig(buf, format="png", dpi=dpi, facecolor="white", bbox_inches="tight")
+    return buf.getvalue()
+
+
+def sample_rows(df: pd.DataFrame, max_rows=PDF_MAX_ROWS):
+    """(table, note): at most *max_rows* rows, evenly spaced, always including
+    the first and the last row."""
+    n = len(df)
+    if n <= max_rows:
+        return df, ""
+    idx = np.unique(np.round(np.linspace(0, n - 1, max_rows)).astype(int))
+    return df.iloc[idx], (f"Showing {len(idx)} of {n} rows, evenly spaced (first and last included). "
+                          "The full table is in File ▸ Export (Excel) and in the Word report.")
+
+
+def _is_num(text):
+    try:
+        float(text)
+        return True
+    except ValueError:
+        return text in ("—", "")
+
+
 def _table_chunks(df: pd.DataFrame, max_cols=7, max_rows=32):
     cols = list(df.columns)
     first = cols[:1]
@@ -37,12 +87,13 @@ def _table_chunks(df: pd.DataFrame, max_cols=7, max_rows=32):
 
 # ---------------------------------------------------------------------------- PDF
 def write_pdf(path: str, blocks: list) -> str:
-    import matplotlib
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.figure import Figure
 
-    style = {"font.family": "sans-serif", "font.size": 9, "text.color": "#1D1D1F"}
-    with matplotlib.rc_context(style), PdfPages(path) as pdf:
+    # no rc_context: global matplotlib settings must not change while the GUI
+    # may redraw its plots (the report is written in a worker thread); every
+    # text below sets its own size and colour
+    with PdfPages(path) as pdf:
         page = {"fig": None, "y": 0.0}
 
         def new_page():
@@ -84,12 +135,8 @@ def write_pdf(path: str, blocks: list) -> str:
                 for i, r in enumerate(b[1], 1):
                     line(f"[{i}] {r}", 8, gap=0.002, wrap=120)
             elif kind == "figure":
-                src = b[1]
-                buf = _io.BytesIO()
-                src.savefig(buf, format="png", dpi=200, facecolor="white", bbox_inches="tight")
-                buf.seek(0)
                 import matplotlib.image as mimg
-                img = mimg.imread(buf)
+                img = mimg.imread(_io.BytesIO(figure_png(b[1])), format="png")
                 h_in = min(6.2, 6.7 * img.shape[0] / img.shape[1])
                 hf = h_in / A4[1]
                 need(hf + 0.04)
@@ -100,8 +147,10 @@ def write_pdf(path: str, blocks: list) -> str:
                 if len(b) > 2 and b[2]:
                     line(b[2], 8, color="#6E6E73")
             elif kind == "table":
-                df = b[1]
+                df, note = sample_rows(b[1])
                 cap = b[2] if len(b) > 2 else ""
+                if note:
+                    cap = f"{cap} ({note})" if cap else note
                 for chunk in _table_chunks(df):
                     rows = len(chunk) + 1
                     hf = min(0.85, 0.018 * rows)
@@ -111,15 +160,23 @@ def write_pdf(path: str, blocks: list) -> str:
                     ax = page["fig"].add_axes([0.08, page["y"] - hf, 0.84, hf])
                     ax.axis("off")
                     cells = [[_fmt(v) for v in r] for r in chunk.itertuples(index=False)]
-                    t = ax.table(cellText=cells or [[""] * len(chunk.columns)], colLabels=[str(c) for c in chunk.columns],
+                    heads = [str(c) for c in chunk.columns]
+                    # column widths follow their longest entry, so long text (e.g. reasons) does not overflow
+                    lens = [max([len(h)] + [len(row[j]) for row in cells]) for j, h in enumerate(heads)]
+                    widths = [max(n, 4) / sum(max(m, 4) for m in lens) for n in lens]
+                    numeric = [all(_is_num(row[j]) for row in cells) for j in range(len(heads))]
+                    t = ax.table(cellText=cells or [[""] * len(heads)], colLabels=heads, colWidths=widths,
                                  loc="upper center", cellLoc="right", colLoc="center", bbox=[0, 0, 1, 1])
                     t.auto_set_font_size(False)
-                    t.set_fontsize(6.5)
+                    t.set_fontsize(6.5 if max(lens) * len(heads) < 160 else 5.5)
                     for (r, c), cell in t.get_celld().items():
                         cell.set_edgecolor("#D1D1D6")
                         if r == 0:
                             cell.set_facecolor("#F2F2F7")
                             cell.set_text_props(weight="bold")
+                        elif not numeric[c]:
+                            cell.set_text_props(ha="left")
+                            cell.PAD = 0.03
                     page["y"] -= hf + 0.012
         if page["fig"] is not None:
             pdf.savefig(page["fig"])
@@ -153,10 +210,7 @@ def write_docx(path: str, blocks: list) -> str:
             for r in b[1]:
                 doc.add_paragraph(str(r), style="List Number")
         elif kind == "figure":
-            buf = _io.BytesIO()
-            b[1].savefig(buf, format="png", dpi=200, facecolor="white", bbox_inches="tight")
-            buf.seek(0)
-            doc.add_picture(buf, width=Cm(16.5))
+            doc.add_picture(_io.BytesIO(figure_png(b[1])), width=Cm(16.5))
             if len(b) > 2 and b[2]:
                 p = doc.add_paragraph(b[2])
                 p.runs[0].italic = True
