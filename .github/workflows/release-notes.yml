@@ -1,0 +1,39 @@
+# Writes the patch notes of published releases from CHANGELOG.md.
+#  Actions tab -> "Update release notes" -> "Run workflow".  Leave "tags" empty
+#  for every release that has a section in CHANGELOG.md, or list tags (v0.2.0 v0.2.1).
+#  Only the text of the release changes; tags and downloadable files are untouched.
+name: Update release notes
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Releases to update, e.g. 'v0.2.0 v0.2.1' (empty = all with a CHANGELOG section)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAGS: ${{ inputs.tags }}
+      INSTALL: |
+        **Windows:** download `EIS-Analyzer-Setup.exe` and run it (or unzip `EIS-Analyzer-Windows-portable.zip` and start `EIS Analyzer.exe`).
+        **macOS (Apple silicon):** download the `.dmg`, open it and drag the app to Applications.
+        No Python needed. The app is not code-signed: on Windows click *More info → Run anyway*; on macOS right-click → *Open* the first time.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update notes
+        run: |
+          if [ -z "$TAGS" ]; then
+            TAGS=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
+                   --jq '.[] | select(.isDraft | not) | .tagName')
+          fi
+          for TAG in $TAGS; do
+            awk -v t="## $TAG " 'index($0, t) == 1 {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+            if [ ! -s notes.md ]; then echo "skip $TAG: no section in CHANGELOG.md"; continue; fi
+            printf '\n### Download\n%s\n' "$INSTALL" >> notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            echo "updated $TAG ($(wc -l < notes.md) lines)"
+          done
