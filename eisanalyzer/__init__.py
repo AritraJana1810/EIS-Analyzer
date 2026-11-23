@@ -1,6 +1,6 @@
 """EIS Analyzer: BioLogic (D)EIS import, equivalent-circuit fitting and Tikhonov DRT."""
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 # The public functions are loaded on first access (PEP 562), so that starting the
 # desktop app does not import pandas/numpy before its splash screen is shown.

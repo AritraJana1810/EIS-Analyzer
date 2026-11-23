@@ -215,6 +215,13 @@ class AppState(QObject):
             self.current = s
             self.currentChanged.emit()
 
+    def data_settings(self, name=None) -> dict:
+        """Settings that change the analysed points: a batch merges only with
+        another batch made with the same ones."""
+        name = name or self.active
+        return {"fmin": self.fmin, "fmax": self.fmax, "drop_inductive": self.drop_inductive,
+                "area": self.areas.get(name), "split": self.split_method}
+
     def meta_keys(self):
         if not self.spectra_all:
             return ["spectrum #"]

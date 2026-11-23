@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayo
 from ..drt import compute_drt, compute_drt_batch
 from .units import write_excel
 from .common import Page, add_colorbar, fmt, spectrum_colors
+from ..results import add_step_column, describe, merge_drt_batch, step_name
 from .state import META_LABELS, Task, meta_value, run_task
 from .widgets import (Card, MetricTile, PandasModel, PlotCard, SegmentedControl, Switch, button, label,
                       primary_button)
@@ -302,19 +303,26 @@ class DRTPage(Page):
             self.prog.setValue(int(100 * i / max(n, 1)))
             self.status(f"DRT {i} / {n}…")
 
+        data = self.state.data_settings()
+
         def done(out):
             res, lams = out
             for s, r in zip(sp, res):
                 r.meta = {"spectrum #": s.index}
-            self.state.drt_batch[key] = {"spectra": list(sp), "results": res, "auto_lams": lams,
-                                         "settings": dict(kw, lam=lam, common=common)}
+            new = {"spectra": list(sp), "results": res, "auto_lams": lams,
+                   "settings": dict(kw, lam=lam if isinstance(lam, str) else float(lam), common=common), "data": data}
+            merged, note = merge_drt_batch(self.state.drt_batch.get(key), new)
+            self.state.drt_batch[key] = merged
             self.prog.hide()
             self.btn_all.setEnabled(True)
             self.btn_one.setEnabled(True)
             msg = f"DRT of {len(res)} spectra"
             if lams is not None:
                 msg += f" · common λ = {res[0].lam:.3g} (median; per-spectrum range {min(lams):.3g}–{max(lams):.3g})"
+            msg += f" · batch now holds {describe(merged['spectra'])}" + (f" · ⚠ {note}" if note else "")
             self.status(msg)
+            if note:
+                QMessageBox.information(self, "Batch replaced", note[0].upper() + note[1:] + ".")
             self.view_switch.setCurrentIndex(1)
             self.redraw()
         run_task(Task(compute_drt_batch, sp, lam=lam, common_lambda=common, with_progress=True, **kw),
@@ -431,12 +439,16 @@ class DRTPage(Page):
         sp, res = b["spectra"], b["results"]
         key = self.color_by.currentData() or "spectrum #"
         cols, vals, rng = spectrum_colors(sp, key)
-        txt = f"{len(res)} spectra · λ: {res[0].lam_method}"
+        lams = {round(float(r.lam), 12) for r in res}
+        txt = f"Batch holds {describe(b['spectra'])} · λ: {res[0].lam_method}"
         nb = sum(1 for r in res if r.lam_at_bound)
-        if b["auto_lams"] is not None:
+        if b["auto_lams"] is not None and len(lams) == 1:
             txt += f" = {res[0].lam:.3g} (per-spectrum automatic values {min(b['auto_lams']):.3g} – {max(b['auto_lams']):.3g})"
         if b["auto_lams"] is None and nb:
             txt += f"  ·  ⚠ λ at the edge of the search range for {nb} spectra"
+        if len(lams) > 1:
+            txt += (f"  ·  {len(lams)} different λ values: batches run separately (e.g. charge, then discharge) "
+                    "were merged; see the λ column")
         self.info1.setText(txt)
         self.info2.setText(txt)
 
@@ -550,7 +562,7 @@ class DRTPage(Page):
                         "R_pol (Ohm)": r.R_pol, "NRMSE DRT (%)": 100 * r.nrmse,
                         "n_peaks": len(r.peaks(self.prom.value()))})
             rows.append(row)
-        return pd.DataFrame(rows)
+        return add_step_column(pd.DataFrame(rows))
 
     def _frames_single(self):
         s, r = self._shown()
@@ -577,18 +589,20 @@ class DRTPage(Page):
         r0 = res[idx[0]]
         wide = {"tau (s)": r0.tau_fine, "f = 1/(2 pi tau) (Hz)": 1 / (2 * np.pi * r0.tau_fine)}
         for i in idx:
-            wide[f"gamma #{b['spectra'][i].index} (Ohm)"] = res[i].gamma_fine
+            sn = step_name(b["spectra"][i].meta)
+            wide[f"gamma #{b['spectra'][i].index}{' ' + sn if sn else ''} (Ohm)"] = res[i].gamma_fine
         w = pd.DataFrame(wide)
         note = None
         if excluded:
             note = pd.DataFrame({"spectra not in the wide sheet (different frequency grid; see long sheet)":
                                  [b["spectra"][i].index for i in excluded]})
-        long = pd.concat([pd.DataFrame({"spectrum #": s.index, "tau (s)": r.tau_fine, "gamma (Ohm)": r.gamma_fine})
+        long = pd.concat([pd.DataFrame({"spectrum #": s.index, "step": step_name(s.meta), "tau (s)": r.tau_fine,
+                                        "gamma (Ohm)": r.gamma_fine})
                           for s, r in zip(b["spectra"], res)], ignore_index=True)
         peaks = []
         for s, r in zip(b["spectra"], res):
             for p in r.peaks(self.prom.value()):
-                peaks.append({"spectrum #": s.index, **p})
+                peaks.append({"spectrum #": s.index, "step": step_name(s.meta), **p})
         return {"DRT (wide)": w, "DRT (long)": long, "Summary": self._summary(), "Peaks": pd.DataFrame(peaks),
                 "Excluded from wide": note}
 

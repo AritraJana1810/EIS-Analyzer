@@ -191,3 +191,65 @@ def test_gui_charge_discharge_selection():
     keys = [dp.color_by.itemData(i) for i in range(dp.color_by.count())]
     assert "direction" in keys and "Q_step_mAh" in keys
     w.close()
+
+
+@pytest.mark.skipif(not os.path.exists(F811), reason="sample data not present")
+def test_gui_charge_then_discharge_batches_are_all_exported(tmp_path, monkeypatch):
+    """Fit / DRT / KK on discharge spectra, then on charge spectra: both stay in
+    the batch, and File > Export shows and writes both (with a step column)."""
+    app = QtW.QApplication.instance() or QtW.QApplication([])
+    from PySide6.QtCore import QSettings
+    QSettings("EISAnalyzer", "EISAnalyzer").clear()
+    import pandas as pd
+    from eisanalyzer.gui.export_contents import build_sections
+    from eisanalyzer.gui.main_window import MainWindow
+    w = MainWindow()
+    w.show()
+    w.load_paths([F811])
+    _wait(app)
+    sb = w.sidebar
+    sb.sw_all.setChecked(False)
+    w.fit_page.circuit_edit.setText("R0-p(R1,CPE1)-p(R2,CPE2)")
+    app.processEvents()
+    for step in ("discharge", "charge"):
+        sb.select_by.setCurrentIndex(sb.select_by.findData(step))
+        sb.sel_edit.setText("1-120:50")                       # 3 spectra of this step
+        sb._apply_sel(True)
+        app.processEvents()
+        assert len(w.state.selected) == 3
+        w.fit_page.fit_all()
+        _wait(app)
+        w.drt_page.compute_all()
+        _wait(app)
+        w.kk_page.test_all()
+        _wait(app)
+    key = w.state.key()
+    assert len(w.state.fit_batch[key]["results"]) == 6
+    assert len(w.state.drt_batch[key]["spectra"]) == 6
+    assert len(w.kk_page.batch[key][0]) == 6
+    assert w.fit_page.batch_info.text().startswith("Batch holds 3 charge (#150, #200, #250) · 3 discharge (#1, #51, #101)")
+    sections, warnings = build_sections(w)
+    titles = {s["title"]: s["detail"] for s in sections}
+    fit_title = next(t for t in titles if t.startswith("Circuit fit, batch"))
+    for t in (fit_title, "DRT, batch", "Kramers–Kronig, batch"):
+        assert titles[t] == "3 charge (#150, #200, #250) · 3 discharge (#1, #51, #101)"
+    assert not any("Circuit fit:" in x or "DRT:" in x or "KK test:" in x for x in warnings)
+    # the selection now holds charge spectra only: the export says so
+    assert any(x.startswith("Selected spectra: no discharge spectra") for x in warnings)
+    # write the workbook through the dialog path, ticking everything
+    from eisanalyzer.gui import export_contents
+    from PySide6.QtWidgets import QDialog, QFileDialog
+    out = str(tmp_path / "export.xlsx")
+    monkeypatch.setattr(export_contents.ExportDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (out, ""))
+    w.export_session()
+    xl = pd.ExcelFile(out)
+    assert xl.sheet_names[:2] == ["Info", "Export contents"]
+    contents = pd.read_excel(out, "Export contents")
+    # everything ticked by default except GITT (meaningful only for GITT experiments)
+    assert set(contents.loc[contents["section"] != "Cycling: GITT", "exported"]) == {"yes"}
+    fit = pd.read_excel(out, "Circuit fit (batch)")
+    assert list(fit["step"]) == ["discharge"] * 3 + ["charge"] * 3
+    assert len(pd.read_excel(out, "DRT batch Summary")) == 6
+    assert len(pd.read_excel(out, "KK summary")) == 6
+    w.close()

@@ -641,35 +641,39 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ export
     def export_session(self):
+        """File ▸ Export: shows what will be written (per analysis, charge /
+        discharge) and lets the user choose, then writes one workbook."""
         st = self.state
         if not st.files:
+            return
+        from .export_contents import ExportDialog, build_sections, contents_table
+        sections, warnings = build_sections(self)
+        if not sections:
+            QMessageBox.information(self, "Nothing to export", "No spectra selected and no results yet.")
+            return
+        dlg = ExportDialog(self, sections, warnings)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        chosen = dlg.chosen()
+        if not chosen:
             return
         base = (st.active or "results").rsplit(".", 1)[0]
         fn, _ = QFileDialog.getSaveFileName(self, "Export all results", f"{base}_{CHANNEL_SHORT.get(st.channel, '')}_results.xlsx",
                                             "Excel workbook (*.xlsx)")
         if not fn:
             return
-        sheets = {"Spectra (long format)": spectra_long(st.selected), "Spectrum metadata": eio.spectra_table(st.selected)}
-        fb = st.fit_batch.get(st.key())
-        if fb:
-            sheets["Circuit fit (batch)"] = fb["table"]
-        cur = self.fit_page._frames_current()
-        for k, v in cur.items():
-            if k != "Data":
-                sheets[f"Fit current {k}"] = v
-        for k, v in self.cycling_page._frames().items():
-            sheets[f"Cycling {k}"] = v
-        for k, v in self.kk_page._frames_batch().items():
-            sheets[k] = v
-        for k, v in self.drt_page._frames_batch().items():
-            sheets[f"DRT batch {k}"] = v
-        for k, v in self.drt_page._frames_single().items():
-            sheets[f"DRT current {k}"] = v
+        sheets = {"Export contents": contents_table(sections, chosen)}
+        for s in sections:
+            if s["title"] in chosen:
+                sheets.update(s["sheets"])
         info = st.info()
         info.update({k: v for k, v in self.fit_page._info().items() if k not in info})
         info.update({k: v for k, v in self.drt_page._info().items() if k not in info})
-        write_excel(fn if fn.endswith(".xlsx") else fn + ".xlsx", sheets, info)
-        self.show_status(f"Exported {os.path.basename(fn)}")
+        if warnings:
+            info["warnings at export"] = " | ".join(warnings)
+        fn = fn if fn.endswith(".xlsx") else fn + ".xlsx"
+        write_excel(fn, sheets, info)
+        self.show_status(f"Exported {os.path.basename(fn)}: {len(chosen)} section(s), {len(sheets)} sheet(s)")
 
     # ------------------------------------------------------------------ projects
     def _gather(self):
@@ -684,7 +688,7 @@ class MainWindow(QMainWindow):
             "cycling": self.cycling_page.settings(), "compare": self.compare_page.settings(),
             "nav": self.nav.currentIndex()}
         results = {"fit_single": st.fit_single, "fit_batch": st.fit_batch, "drt_single": st.drt_single,
-                   "drt_batch": st.drt_batch, "kk_single": self.kk_page.single, "kk_batch": self.kk_page.batch,
+                   "drt_batch": st.drt_batch, "kk_single": self.kk_page.single, "kk_batch": self.kk_page.batch, "kk_batch_meta": self.kk_page.batch_meta,
                    "compare_drt": self.compare_page._drt, "compare_fits": self.compare_page._fits}
         return settings, results
 
@@ -759,6 +763,7 @@ class MainWindow(QMainWindow):
         st.drt_batch = results.get("drt_batch") or {}
         self.kk_page.single = results.get("kk_single")
         self.kk_page.batch = results.get("kk_batch") or {}
+        self.kk_page.batch_meta = results.get("kk_batch_meta") or {}
         self.compare_page._drt = results.get("compare_drt") or {}
         self.compare_page._fits = results.get("compare_fits") or {}
         st.filesChanged.emit()

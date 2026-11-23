@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
 from ..export import write_excel
 from ..kk import lin_kk, lin_kk_batch
 from .common import Page, add_colorbar, fmt, spectrum_colors
+from ..results import add_step_column, describe, merge_kk_batch, step_name
 from .state import META_LABELS, Task, meta_value, run_task
 from .widgets import Card, MetricTile, PandasModel, PlotCard, Switch, button, label, primary_button
 
@@ -21,6 +22,7 @@ class KKPage(Page):
         st = self.state
         self.single = None   # (key, index, result)
         self.batch = {}      # key -> (spectra, results)
+        self.batch_meta = {}  # key -> {"settings", "data"} of that batch (for merging)
 
         v0 = self.view_page()
         tiles = QHBoxLayout()
@@ -205,13 +207,23 @@ class KKPage(Page):
             self.prog.setValue(i)
             self.status(f"KK test {i} / {n}…")
 
+        data = self.state.data_settings()
+        settings = self._kw()
+
         def done(res):
-            self.batch[key] = (sp, res)
+            old = self.batch.get(key)
+            old = dict(spectra=old[0], results=old[1], **self.batch_meta.get(key, {})) if old else None
+            merged, note = merge_kk_batch(old, {"spectra": sp, "results": res, "settings": settings, "data": data})
+            self.batch[key] = (merged["spectra"], merged["results"])
+            self.batch_meta[key] = {"settings": settings, "data": data}
+            if note:
+                QMessageBox.information(self, "Batch replaced", note[0].upper() + note[1:] + ".")
             self.prog.hide()
             self.btn_all.setEnabled(True)
             thr = self.thr.value()
             nbad = sum(1 for r in res if r.max_pct > thr)
-            self.status(f"KK tested {len(res)} spectra · {nbad} exceed {thr:g} % somewhere")
+            self.status(f"KK tested {len(res)} spectra · {nbad} exceed {thr:g} % somewhere · batch now holds "
+                        f"{describe(merged['spectra'])}" + (f" · ⚠ {note}" if note else ""))
             self.view_switch.setCurrentIndex(1)
             self.redraw()
         run_task(Task(lin_kk_batch, sp, with_progress=True, **self._kw()), done, self._err, prog)
@@ -349,7 +361,7 @@ class KKPage(Page):
                         "pseudo chi2": r.chi2_ps, f"points > {thr:g} %": int(r.flagged(thr).sum()),
                         "valid f_min (Hz)": w[0] if w else np.nan, "valid f_max (Hz)": w[1] if w else np.nan})
             rows.append(row)
-        return pd.DataFrame(rows)
+        return add_step_column(pd.DataFrame(rows))
 
     def draw_batch(self):
         b = self.batch.get(self.state.key())
@@ -363,9 +375,9 @@ class KKPage(Page):
         df = self._summary(sp, res)
         thr = self.thr.value()
         nbad = int((df["max |residual| (%)"] > thr).sum())
-        self.batch_info.setText(f"{len(res)} spectra · median RMS residual {df['RMS residual (%)'].median():.3f} % · "
+        self.batch_info.setText(f"Batch holds {describe(sp)} · median RMS residual {df['RMS residual (%)'].median():.3f} % · "
                                 f"{nbad} spectra exceed {thr:g} % somewhere")
-        cols = ["spectrum #"] + [c for c in ("cycle number", "half cycle", "Ewe_V") if c in df] + \
+        cols = ["spectrum #"] + [c for c in ("step", "cycle number", "half cycle", "Ewe_V") if c in df] + \
                ["M", "mu", "RMS residual (%)", "max |residual| (%)", "pseudo chi2", f"points > {thr:g} %",
                 "valid f_min (Hz)", "valid f_max (Hz)"]
         self.model.set_df(df[cols])
@@ -429,6 +441,7 @@ class KKPage(Page):
         if not b:
             return {}
         sp, res = b
-        long = pd.concat([pd.DataFrame({"spectrum #": s.index, "freq (Hz)": r.freq, "residual Re (%)": 100 * r.res_re,
+        long = pd.concat([pd.DataFrame({"spectrum #": s.index, "step": step_name(s.meta), "freq (Hz)": r.freq,
+                                        "residual Re (%)": 100 * r.res_re,
                                         "residual Im (%)": 100 * r.res_im}) for s, r in zip(sp, res)], ignore_index=True)
         return {"KK summary": self._summary(sp, res), "KK residuals (long)": long}

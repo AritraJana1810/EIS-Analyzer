@@ -13,6 +13,7 @@ from .units import write_excel
 from ..fitting import fit_circuit, fit_many
 from ..smart import suggest_circuits
 from .common import Page, fmt
+from ..results import add_step_column, describe, merge_fit_batch
 from .state import META_LABELS, Task, run_task
 from .widgets import Card, MetricTile, PandasModel, PlotCard, Switch, button, label, link_button, primary_button
 
@@ -439,15 +440,24 @@ class FitPage(Page):
             self.prog.setValue(i)
             self.status(f"Fitting {i} / {n}…")
 
+        data = self.state.data_settings()
+
         def done(out):
             res, df = out
-            self.state.fit_batch[key] = {"circuit": circ.text, "results": res, "table": df, "settings": settings}
+            new = {"circuit": circ.text, "results": res, "table": add_step_column(df), "settings": settings,
+                   "data": data}
+            merged, note = merge_fit_batch(self.state.fit_batch.get(key), new)
+            self.state.fit_batch[key] = merged
             self.prog.hide()
             self.btn_batch.setEnabled(True)
             self.btn_fit.setEnabled(True)
             nb = int((df["at bound"] != "").sum())
             self.status(f"Fitted {len(res)} spectra · median NRMSE {df['NRMSE (%)'].median():.3f} %"
-                        + (f" · {nb} with parameters on a bound" if nb else ""))
+                        + (f" · {nb} with parameters on a bound" if nb else "")
+                        + f" · batch now holds {describe([(r.meta.get('spectrum #'), r.meta) for r in merged['results']])}"
+                        + (f" · ⚠ {note}" if note else ""))
+            if note:
+                QMessageBox.information(self, "Batch replaced", note[0].upper() + note[1:] + ".")
             self.fill_batch()
             self.view_switch.setCurrentIndex(2)
             self.redraw()
@@ -681,11 +691,12 @@ class FitPage(Page):
             return
         df = b["table"]
         names = b["results"][0].names
-        front = ["spectrum #"] + [c for c in ("cycle number", "Ewe_V", "Ece_V") if c in df]
+        front = ["spectrum #"] + [c for c in ("step", "cycle number", "Ewe_V", "Ece_V", "Q_step_mAh") if c in df]
         cols = front + names + ["NRMSE (%)", "converged", "at bound"]
         self.batch_model.set_df(df[cols])
         nb = int((df["at bound"] != "").sum())
-        self.batch_info.setText(f"{len(df)} spectra · circuit {b['circuit']} · median NRMSE {df['NRMSE (%)'].median():.3f} %"
+        held = describe([(r.meta.get("spectrum #"), r.meta) for r in b["results"]])
+        self.batch_info.setText(f"Batch holds {held} · circuit {b['circuit']} · median NRMSE {df['NRMSE (%)'].median():.3f} %"
                                 + (f" · ⚠ {nb} fits have parameters on a bound" if nb else ""))
 
     def _open_batch_row(self, idx):

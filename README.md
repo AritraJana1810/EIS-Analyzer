@@ -36,7 +36,7 @@ Equations, validation and references: **Help ▸ Methods** in the app, or `METHO
 ---
 
 ## Download
-Get the latest version from the **[Releases page](https://github.com/AritraJana1810/EIS-Analyzer/releases)**. Python is **not** needed.
+Get the latest version from the **[Releases page](https://github.com/AritraJana1810/EIS-Analyzer/releases)**. Python is **not** needed. What changed in each version: **[CHANGELOG.md](CHANGELOG.md)** (also shown as the patch notes of each release).
 
 | System | File | How to start |
 |---|---|---|
@@ -69,11 +69,11 @@ double-click `build_windows.bat`. It produces:
 The script runs the self-test on the sample data before packaging.
 
 **B. Automatically on GitHub** (no Windows or Mac needed):
-1. Push this folder to a GitHub repository.
-2. Open **Actions ▸ Build apps ▸ Run workflow**.
-3. Download the results from the run's Artifacts: the Windows installer and zip, and macOS `.dmg`s for Apple silicon and Intel.
+1. Add a `## vX.Y.Z — date` section to `CHANGELOG.md` and set the version in `eisanalyzer/__init__.py`, `EISAnalyzer.spec` and `packaging/EISAnalyzer.iss`. Push.
+2. Open **Actions ▸ Build apps ▸ Run workflow** and type the version (e.g. `v0.2.3`) in *release*.
+3. The Windows installer and zip and the macOS `.dmg` (Apple silicon) appear on the Releases page, with that CHANGELOG section as the patch notes. The release is published only if every build passes.
 
-The workflow runs the full test suite first and the self-test on every built program.
+Leaving *release* empty only builds (files kept as run artifacts for 3 days). The workflow runs the full test suite first and the self-test on every built program; the Windows build also reports its start-up time.
 
 **macOS by hand:** run `./build_macos.sh`.
 
