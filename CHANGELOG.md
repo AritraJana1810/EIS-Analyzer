@@ -3,7 +3,7 @@
 All notable changes to EIS Analyzer. Each section is also shown as the patch
 notes of the corresponding release on GitHub.
 
-## Unreleased
+## v0.2.4 — 2026-11-24
 
 ### Fixed
 - **Reports no longer freeze the app.** On a file with 275 analysed spectra a PDF report took 72 s with the window frozen. It now takes about 10 s and the window stays responsive (longest pause about 1 s), with a progress window. Figures are copied on the main thread and the file is written in the background.
