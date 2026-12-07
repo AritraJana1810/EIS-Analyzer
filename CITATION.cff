@@ -11,8 +11,8 @@ authors:
   - given-names: Aritra
     family-names: Jana
     affiliation: Purdue University
-version: 0.2.4
-date-released: 2026-11-24
+version: 1.0.0
+date-released: 2026-12-07
 license: GPL-3.0-or-later
 repository-code: "https://github.com/AritraJana1810/EIS-Analyzer"
 url: "https://github.com/AritraJana1810/EIS-Analyzer/releases"

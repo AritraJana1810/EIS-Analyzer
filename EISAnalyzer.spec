@@ -61,7 +61,7 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="EIS Analyzer", consol
 coll = COLLECT(exe, a.binaries, a.datas, name="EIS Analyzer", upx=False)
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="EIS Analyzer.app", icon=icon, bundle_identifier="org.eisanalyzer.app",
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.2.4",
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "1.0.0",
                              "NSRequiresAquaSystemAppearance": False,
                              "CFBundleDocumentTypes": [{"CFBundleTypeName": "BioLogic EC-Lab data",
                                                         "CFBundleTypeExtensions": ["mpr", "mpt"],

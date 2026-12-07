@@ -3,6 +3,14 @@
 All notable changes to EIS Analyzer. Each section is also shown as the patch
 notes of the corresponding release on GitHub.
 
+## v1.0.0 — 2026-12-07
+
+First stable release. It contains everything from v0.1.0–v0.2.4 (see below): BioLogic `.mpr` import, DEIS spectrum separation with charge/discharge detection, Kramers–Kronig validation, equivalent-circuit fitting with smart circuit suggestion, DRT, cycling analysis (dQ/dV, cycle summary, GITT), file comparison, projects, reports, batch processing and Excel export.
+
+### Added
+- Author information: created by Aritra Jana, Purdue University. Shown in *Help ▸ About* (with LinkedIn and GitHub links), in the README and as the Windows installer's publisher.
+- `CITATION.cff`: GitHub's *Cite this repository* button gives the reference for citing EIS Analyzer in published work.
+
 ## v0.2.4 — 2026-11-24
 
 ### Fixed
