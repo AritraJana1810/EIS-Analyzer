@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below. Please also cite the methods you used (see METHODS.md)."
+title: "EIS Analyzer"
+abstract: >-
+  Desktop application for BioLogic EC-Lab impedance and cycling data: DEIS
+  spectrum separation, Kramers-Kronig validation, equivalent-circuit fitting,
+  distribution of relaxation times by Tikhonov regularisation, dQ/dV, cycle
+  summaries and GITT.
+type: software
+authors:
+  - given-names: Aritra
+    family-names: Jana
+    affiliation: Purdue University
+version: 0.2.4
+date-released: 2026-11-24
+license: GPL-3.0-or-later
+repository-code: "https://github.com/AritraJana1810/EIS-Analyzer"
+url: "https://github.com/AritraJana1810/EIS-Analyzer/releases"
+keywords:
+  - electrochemical impedance spectroscopy
+  - distribution of relaxation times
+  - equivalent circuit fitting
+  - Kramers-Kronig
+  - batteries
+  - BioLogic EC-Lab

@@ -1,5 +1,7 @@
 # EIS Analyzer
 
+Created by **Aritra Jana**, Purdue University · [LinkedIn](https://www.linkedin.com/in/aritra-jana-4505301b6/)
+
 A desktop application for BioLogic EC-Lab impedance data. It does five things:
 
 * **Data:** opens `.mpr` files directly (also `.mpt` and 3-column CSV). It splits DEIS, looped GEIS/PEIS and Modulo Bat runs into individual spectra. You can show one cycle, a list (`1,3,7`), a range (`10-20`), every n-th (`1-179:10`) or all cycles, selected by spectrum #, EC-Lab cycle number, half cycle or z cycle. You choose the WE, CE or full-cell channel.
@@ -69,7 +71,7 @@ double-click `build_windows.bat`. It produces:
 The script runs the self-test on the sample data before packaging.
 
 **B. Automatically on GitHub** (no Windows or Mac needed):
-1. Add a `## vX.Y.Z — date` section to `CHANGELOG.md` and set the version in `eisanalyzer/__init__.py`, `EISAnalyzer.spec` and `packaging/EISAnalyzer.iss`. Push.
+1. Add a `## vX.Y.Z — date` section to `CHANGELOG.md` and set the version in `eisanalyzer/__init__.py`, `EISAnalyzer.spec`, `packaging/EISAnalyzer.iss` and `CITATION.cff` (also its `date-released`). Push.
 2. Open **Actions ▸ Build apps ▸ Run workflow** and type the version (e.g. `v0.2.3`) in *release*.
 3. The Windows installer and zip and the macOS `.dmg` (Apple silicon) appear on the Releases page, with that CHANGELOG section as the patch notes. The release is published only if every build passes.
 
@@ -93,7 +95,15 @@ The tests compare the code against independent references:
 
 The GUI is tested end-to-end off-screen.
 
+## Author
+**Aritra Jana**, Purdue University  
+LinkedIn: [linkedin.com/in/aritra-jana-4505301b6](https://www.linkedin.com/in/aritra-jana-4505301b6/)
+
+If you use EIS Analyzer in published work, please cite it: GitHub's **Cite this repository** button (from `CITATION.cff`) gives the reference. Please also cite the methods you used (see `METHODS.md`).
+
 ## Licence
+Copyright © 2026 Aritra Jana.
+
 EIS Analyzer is free software under the **GNU General Public License v3.0 or later** (see `LICENSE`).
 It is required because the bundled `.mpr` reader, [yadg](https://github.com/dgbowl/yadg) (Kraus, Vetsch & Battaglia, *J. Open Source Softw.* **7** (2022) 4166), is GPL-3.0.
 Other bundled libraries include:

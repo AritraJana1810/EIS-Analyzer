@@ -5,7 +5,9 @@
 AppId={{6B0E9C1E-5D2A-4F7E-9B57-1E2D0C3A9F11}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher={#AppName}
+AppPublisher=Aritra Jana, Purdue University
+AppPublisherURL=https://github.com/AritraJana1810/EIS-Analyzer
+AppCopyright=Copyright (C) 2026 Aritra Jana
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

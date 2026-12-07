@@ -534,7 +534,12 @@ class MainWindow(QMainWindow):
     def _about(self):
         QMessageBox.about(self, "EIS Analyzer",
                           f"<b>EIS Analyzer {__version__}</b><br>BioLogic (D)EIS import, equivalent-circuit fitting "
-                          "and Tikhonov DRT.<br><br>See Help ▸ Methods for equations, validation and references.")
+                          "and Tikhonov DRT.<br><br>"
+                          "Created by <b>Aritra Jana</b>, Purdue University<br>"
+                          '<a href="https://www.linkedin.com/in/aritra-jana-4505301b6/">LinkedIn</a> · '
+                          '<a href="https://github.com/AritraJana1810/EIS-Analyzer">GitHub</a><br><br>'
+                          "Free software under the GNU GPL v3.0 or later.<br>"
+                          "See Help ▸ Methods for equations, validation and references.")
 
     # ------------------------------------------------------------------ appearance
     def effective_scheme(self, mode):
