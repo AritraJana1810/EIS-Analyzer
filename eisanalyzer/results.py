@@ -187,7 +187,9 @@ def fit_quality(table: pd.DataFrame):
     }
     for w, items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         summary[f"  {w}"] = describe(items)
-    return summary, bad[cols].head(MAX_LISTED).reset_index(drop=True)
+    out = bad[cols].head(MAX_LISTED).reset_index(drop=True)
+    out.attrs["n_flagged"] = len(bad)       # the listed rows are capped at MAX_LISTED
+    return summary, out
 
 
 def kk_quality(summary_table: pd.DataFrame, threshold_pct: float):
@@ -203,7 +205,9 @@ def kk_quality(summary_table: pd.DataFrame, threshold_pct: float):
         "spectra above threshold": f"{len(bad)} of {len(t)} have a residual > {threshold_pct:g} %"
                                    + (f": {describe([(int(r['spectrum #']), {'direction': r.get('direction')}) for _, r in bad.iterrows()])}" if len(bad) else ""),
     }
-    return summary, bad[[c for c in cols if c in t]].head(MAX_LISTED).reset_index(drop=True)
+    out = bad[[c for c in cols if c in t]].head(MAX_LISTED).reset_index(drop=True)
+    out.attrs["n_flagged"] = len(bad)       # the listed rows are capped at MAX_LISTED
+    return summary, out
 
 
 def drt_quality(summary_table: pd.DataFrame, at_bound: list):
@@ -230,4 +234,6 @@ def drt_quality(summary_table: pd.DataFrame, at_bound: list):
         "spectra flagged": f"{len(bad)} of {len(t)}",
     }
     cols = ["spectrum #"] + [c for c in ("step", "Ewe_V") if c in t] + ["lambda", "NRMSE DRT (%)", "problem"]
-    return summary, bad[cols].head(MAX_LISTED).reset_index(drop=True)
+    out = bad[cols].head(MAX_LISTED).reset_index(drop=True)
+    out.attrs["n_flagged"] = len(bad)       # the listed rows are capped at MAX_LISTED
+    return summary, out

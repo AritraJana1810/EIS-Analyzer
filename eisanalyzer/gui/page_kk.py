@@ -53,10 +53,13 @@ class KKPage(Page):
         vsp.addWidget(self.harm)
         vsp.setSizes([520, 230])
         v0.addWidget(vsp, 1)
-        v0.addWidget(label("Residuals of KK-valid data scatter randomly around zero at about the noise level. "
-                           "Systematic deviations (usually at low frequency) indicate drift / non-stationarity "
-                           "(e.g. SOC change during the sweep), non-linearity or artefacts: exclude those points "
-                           "before fitting or DRT.", "tertiary", wrap=True))
+        tip = label("Tip: valid data scatter randomly around zero; a systematic trend means a KK violation "
+                    "(hover for details).", "tertiary", wrap=True)
+        tip.setToolTip("Residuals of KK-valid data scatter randomly around zero at about the noise level.\n"
+                       "Systematic deviations (usually at low frequency) indicate drift / non-stationarity\n"
+                       "(e.g. SOC change during the sweep), non-linearity or artefacts: exclude those points\n"
+                       "before fitting or DRT. See Methods ▸ Kramers–Kronig validation.")
+        v0.addWidget(tip)
 
         v1 = self.view_page()
         self.batch_info = label("Run “Test All Selected”.", "secondary")
@@ -312,11 +315,12 @@ class KKPage(Page):
             self.resid.placeholder("Click “Test Current Spectrum”" if s is not None else "Load a file")
             self.nyq.placeholder("")
             for t in (self.t_rms, self.t_max, self.t_chi, self.t_M, self.t_win):
-                t.set("—")
+                t.set("—", tone=None)
             return
         thr = self.thr.value()
         self.t_rms.set(f"{r.rms_pct:.3f} %")
-        self.t_max.set(f"{r.max_pct:.3f} %")
+        self.t_max.set(f"{r.max_pct:.3f} %", f"threshold {thr:g} % (Assessment settings)",
+                       "good" if r.max_pct <= thr else "warn")
         self.t_chi.set(f"{r.chi2_ps:.3g}")
         self.t_M.set(f"{r.M}  ·  {r.mu:.2f}")
         w = r.valid_range(thr)
@@ -333,7 +337,7 @@ class KKPage(Page):
                     "o", ms=9, mfc="none", mec="#FF3B30", mew=1.5, label="above threshold")
         ax.set_xlabel("f (Hz)")
         ax.set_ylabel("relative residual (%)")
-        ax.set_title(f"Spectrum #{s.index}", loc="left")
+        self.resid.setTitle(f"KK residuals · spectrum #{s.index}")
         ax.legend(ncol=2)
         self.resid.add_hover(ax, np.r_[r.freq, r.freq], 100 * np.r_[r.res_re, r.res_im],
                              [f"f = {f:.4g} Hz\nΔZ′ = {100 * a:.3f} %" for f, a in zip(r.freq, r.res_re)]

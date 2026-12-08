@@ -62,6 +62,16 @@ class Sidebar(QWidget):
         self.files.customContextMenuRequested.connect(self._file_menu)
         self.files.currentTextChanged.connect(lambda t: t and t != st.active and st.set_active(t))
         lay.addWidget(self.files)
+        self.hint = label("Open a BioLogic file to begin: File ▸ Open, the + button, or drag files onto the window.",
+                          "tertiary", wrap=True)
+        lay.addWidget(self.hint)
+        outer = lay
+        self.body = QWidget()             # everything below appears once a file is open
+        lay = QVBoxLayout(self.body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(7)
+        outer.addWidget(self.body, 1)
+        outer.addStretch(0)
 
         # channel
         lay.addWidget(section_header("Impedance channel"))
@@ -91,23 +101,16 @@ class Sidebar(QWidget):
         self.sw_all = Switch("All cycles", True)
         self.sw_all.toggled.connect(self._apply_sel)
         lay.addWidget(self.sw_all)
-        self.sel_edit = QLineEdit("1")
-        self.sel_edit.setPlaceholderText("e.g. 5 · 1,3,7 · 10-20 · 1-179:10 · last")
+        self.sel_edit = QLineEdit("")
+        self._typed_sel = "1"
+        self.sel_edit.setPlaceholderText("all spectra")
         self.sel_edit.setToolTip("Cycles to show:\n  5\n  1,3,7\n  10-20\n  1-179:10  (every 10th)\n  last")
         self.sel_edit.setEnabled(False)
         self.sel_edit.returnPressed.connect(self._apply_sel)
         self.sel_edit.editingFinished.connect(self._apply_sel)
         lay.addWidget(self.sel_edit)
-        self.sel_msg = label("", "secondary", wrap=True)
-        lay.addWidget(self.sel_msg)
-        self.list = QListWidget()
-        self.list.setUniformItemSizes(True)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list.currentItemChanged.connect(self._current)
-        lay.addWidget(self.list, 1)
-
         # filter
-        lay.addWidget(section_header("Frequency filter"))
+        lay.addWidget(section_header("Frequency filter and area"))
         g = QHBoxLayout()
         self.fmin = QLineEdit()
         self.fmin.setPlaceholderText("f min (Hz)")
@@ -129,6 +132,14 @@ class Sidebar(QWidget):
         self.area.editingFinished.connect(self._area)
         g.addWidget(self.area, 1)
         lay.addLayout(g)
+        lay.addWidget(section_header("Selected spectra"))
+        self.sel_msg = label("", "secondary", wrap=True)
+        lay.addWidget(self.sel_msg)
+        self.list = QListWidget()
+        self.list.setUniformItemSizes(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.currentItemChanged.connect(self._current)
+        lay.addWidget(self.list, 1)
 
         st.filesChanged.connect(self.on_files)
         st.spectraChanged.connect(self.on_spectra)
@@ -156,6 +167,13 @@ class Sidebar(QWidget):
             if n == st.active:
                 self.files.setCurrentItem(it)
         self.files.blockSignals(False)
+        # the list is only as tall as its files (up to 5 rows, then it scrolls)
+        rows = max(1, min(self.files.count(), 5))
+        rh = self.files.sizeHintForRow(0) if self.files.count() else 24
+        self.files.setFixedHeight(rows * (rh + 2) + 6)
+        self.files.setVisible(bool(st.files))
+        self.hint.setVisible(not st.files)
+        self.body.setVisible(bool(st.files))
 
     def on_spectra(self):
         st = self.win.state
@@ -242,6 +260,9 @@ class Sidebar(QWidget):
         self.sw_all.setChecked(st.selection_text == "all")
         self.sw_all.blockSignals(False)
         self.sel_edit.setEnabled(st.selection_text != "all")
+        if st.selection_text == "all":
+            self.sel_edit.setText("")
+            self.sel_edit.setPlaceholderText("all spectra")
         self.fmin.setText(f"{st.fmin:g}" if st.fmin else "")
         self.fmax.setText(f"{st.fmax:g}" if st.fmax else "")
         self.sw_ind.blockSignals(True)
@@ -273,7 +294,14 @@ class Sidebar(QWidget):
 
     def _apply_sel(self, *_):
         st = self.win.state
-        self.sel_edit.setEnabled(not self.sw_all.isChecked())
+        on_all = self.sw_all.isChecked()
+        if on_all and self.sel_edit.text():
+            self._typed_sel = self.sel_edit.text()       # remembered for when "All cycles" is switched off
+            self.sel_edit.setText("")
+        elif not on_all and not self.sel_edit.text():
+            self.sel_edit.setText(getattr(self, "_typed_sel", "1"))
+        self.sel_edit.setPlaceholderText("all spectra" if on_all else "e.g. 5 · 1,3,7 · 10-20 · 1-179:10 · last")
+        self.sel_edit.setEnabled(not on_all)
         txt = "all" if self.sw_all.isChecked() else self.sel_edit.text()
         if txt == st.selection_text and not _:
             return
@@ -435,6 +463,19 @@ class MainWindow(QMainWindow):
         self.act_help = QAction("Methods", self)
         self.act_help.triggered.connect(lambda: MethodsDialog(self).exec())
         tb.addAction(self.act_help)
+        tb.addSeparator()
+        # show / hide the side panels to give the plots more room (small screens)
+        self.act_sidebar = QAction("Sidebar", self, checkable=True, checked=True)
+        self.act_sidebar.setToolTip("Show or hide the files and spectra sidebar (Ctrl+[)")
+        self.act_sidebar.setShortcut(QKeySequence("Ctrl+["))
+        self.act_sidebar.toggled.connect(self._show_sidebar)
+        self.act_inspector = QAction("Settings", self, checkable=True, checked=True)
+        self.act_inspector.setToolTip("Show or hide the settings panel on the right (Ctrl+])")
+        self.act_inspector.setShortcut(QKeySequence("Ctrl+]"))
+        self.act_inspector.toggled.connect(self._show_inspector)
+        for a in (self.act_sidebar, self.act_inspector):
+            tb.addAction(a)
+            tb.widgetForAction(a).setToolButtonStyle(Qt.ToolButtonIconOnly)
 
         # ---------- central
         central = QWidget()
@@ -478,6 +519,10 @@ class MainWindow(QMainWindow):
                                                                 and self._apply_appearance("system", save=False))
 
         self.state.filesChanged.connect(self._files_changed)
+        self.state.spectraChanged.connect(self.update_badges)
+        self.compare_page.files.itemChanged.connect(lambda *_: self.update_badges())
+        for act, key in ((self.act_sidebar, "show_sidebar"), (self.act_inspector, "show_inspector")):
+            act.setChecked(str(self.settings.value(key, "true")).lower() != "false")
         geo = self.settings.value("geometry")
         if geo is not None:
             self.restoreGeometry(geo)
@@ -515,6 +560,9 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, i=i: self.nav.setCurrentIndex(i))
             vm.addAction(a)
         vm.addSeparator()
+        vm.addAction(self.act_sidebar)
+        vm.addAction(self.act_inspector)
+        vm.addSeparator()
         am = vm.addMenu("Appearance")
         self.appearance_group = QActionGroup(self)
         self.appearance_actions = {}
@@ -530,6 +578,15 @@ class MainWindow(QMainWindow):
         ab = QAction("About EIS Analyzer", self)
         ab.triggered.connect(self._about)
         hm.addAction(ab)
+
+    def _show_sidebar(self, on):
+        self.sidebar.setVisible(on)
+        self.settings.setValue("show_sidebar", bool(on))
+
+    def _show_inspector(self, on):
+        for p in self.pages:
+            p.side.setVisible(on)
+        self.settings.setValue("show_inspector", bool(on))
 
     def _about(self):
         QMessageBox.about(self, "EIS Analyzer",
@@ -571,6 +628,8 @@ class MainWindow(QMainWindow):
         self.act_export.setIcon(icon("ph.export", t["text"]))
         self.act_help.setIcon(icon("ph.question", t["text"]))
         self.act_report.setIcon(icon("ph.file-text", t["text"]))
+        self.act_sidebar.setIcon(icon("ph.list", t["text"]))
+        self.act_inspector.setIcon(icon("ph.sliders-horizontal", t["text"]))
         self.sidebar.add_btn.setIcon(icon("ph.plus", t["text"]))
         from PySide6.QtWidgets import QPushButton
         for b in self.findChildren(QPushButton):
@@ -838,6 +897,45 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def show_status(self, msg):
         self.status_label.setText(msg)
+        self.update_badges()          # every analysis reports through here when it finishes
+
+    TAB_NAMES = ["Data", "Cycling", "KK Test", "Circuit Fit", "DRT", "Compare"]
+
+    def update_badges(self):
+        """Show on each tab what has been computed for the active file and
+        channel: '✓ n' (n spectra, nothing flagged) or '⚠ k' (k flagged, same
+        rules as the report)."""
+        from ..results import drt_quality, fit_quality
+        st = self.state
+        key = st.key()
+        badge, tips = {}, {}
+        try:
+            kb = self.kk_page.batch.get(key)
+            if kb:
+                thr = self.kk_page.thr.value()
+                bad = sum(1 for r in kb[1] if r.max_pct > thr)
+                badge[2] = f"⚠ {bad}" if bad else f"✓ {len(kb[1])}"
+                tips[2] = f"KK batch: {len(kb[1])} spectra, {bad} with a residual above {thr:g} %"
+            fb = st.fit_batch.get(key)
+            if fb:
+                k = fit_quality(fb["table"])[1].attrs["n_flagged"]
+                badge[3] = f"⚠ {k}" if k else f"✓ {len(fb['results'])}"
+                tips[3] = f"Batch fit ({fb['circuit']}): {len(fb['results'])} spectra, {k} flagged " \
+                          "(not converged, parameter at a bound, or NRMSE > 2 × median)"
+            db = st.drt_batch.get(key)
+            if db:
+                k = drt_quality(self.drt_page._summary(), [r.lam_at_bound for r in db["results"]])[1].attrs["n_flagged"]
+                badge[4] = f"⚠ {k}" if k else f"✓ {len(db['results'])}"
+                tips[4] = f"DRT batch: {len(db['results'])} spectra, {k} flagged"
+            nc = len(self.compare_page.chosen())
+            if nc >= 2:
+                badge[5] = f"· {nc}"
+                tips[5] = f"{nc} files ticked for comparison"
+        except Exception:  # noqa: BLE001 - a badge must never break the app
+            pass
+        for i, (b, name) in enumerate(zip(self.nav.buttons, self.TAB_NAMES)):
+            b.setText(f"{name}  {badge[i]}" if i in badge else name)
+            b.setToolTip(tips.get(i, ""))
 
     def closeEvent(self, e):  # noqa: N802
         self.settings.setValue("geometry", self.saveGeometry())

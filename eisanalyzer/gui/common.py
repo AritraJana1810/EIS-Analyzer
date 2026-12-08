@@ -102,13 +102,23 @@ class Page(QWidget):
             self.views = QStackedWidget()
             self.content.addWidget(self.views, 1)
             self.view_switch.currentChanged.connect(self.views.setCurrentIndex)
-        # inspector
+        # inspector: a scrolling settings column with a pinned action footer
+        self.side = QWidget()
+        self.side.setObjectName("inspectorColumn")
+        side_lay = QHBoxLayout(self.side)
+        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setSpacing(0)
         line = QFrame()
         line.setObjectName("separator")
         line.setFixedWidth(1)
         line.setMaximumHeight(16777215)
         line.setStyleSheet("")
-        outer.addWidget(line)
+        side_lay.addWidget(line)
+        col = QWidget()
+        col_lay = QVBoxLayout(col)
+        col_lay.setContentsMargins(0, 0, 0, 0)
+        col_lay.setSpacing(0)
+        side_lay.addWidget(col)
         self.inspector_scroll = QScrollArea()
         self.inspector_scroll.setObjectName("inspector")
         self.inspector_scroll.setWidgetResizable(True)
@@ -121,10 +131,29 @@ class Page(QWidget):
         self.inspector.setContentsMargins(16, 14, 16, 16)
         self.inspector.setSpacing(8)
         self.inspector_scroll.setWidget(body)
-        outer.addWidget(self.inspector_scroll)
+        col_lay.addWidget(self.inspector_scroll, 1)
+        # run buttons live here, always visible (not scrolled away below the settings)
+        self.footer = QWidget()
+        self.footer.setObjectName("inspectorFooter")
+        self.footer.setFixedWidth(INSPECTOR_WIDTH)
+        self.footer_lay = QVBoxLayout(self.footer)
+        self.footer_lay.setContentsMargins(16, 10, 16, 12)
+        self.footer_lay.setSpacing(6)
+        self.footer.hide()
+        col_lay.addWidget(self.footer)
+        outer.addWidget(self.side)
+        self._main_inspector = self.inspector
         self._first_section = True
 
+    def begin_actions(self):
+        """Widgets added from here on go to the pinned footer of the inspector."""
+        self.footer.show()
+        self.inspector = self.footer_lay
+
     def section(self, title):
+        if title == "Run":                 # the run buttons are pinned below the settings
+            self.begin_actions()
+            return
         if not self._first_section:
             self.inspector.addSpacing(6)
             self.inspector.addWidget(separator())
@@ -132,6 +161,7 @@ class Page(QWidget):
         self.inspector.addWidget(section_header(title))
 
     def finish_inspector(self):
+        self.inspector = self._main_inspector
         self.inspector.addStretch(1)
 
     def view_page(self):
@@ -149,6 +179,22 @@ class Page(QWidget):
 
     def redraw(self):  # pragma: no cover - overridden
         pass
+
+
+def num_text(v, digits=4):
+    """Compact, never-truncated number text for editable fields: plain for
+    0.01 <= |v| < 1e4, otherwise scientific with a short exponent (1e-4, 2.5e+6)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if not np.isfinite(v):
+        return str(v)
+    if v == 0 or 1e-2 <= abs(v) < 1e4:
+        return f"{v:.{digits}g}"
+    m, e = f"{v:.{digits - 1}e}".split("e")
+    m = m.rstrip("0").rstrip(".")
+    return f"{m}e{int(e)}" if int(e) < 0 else f"{m}e+{int(e)}"
 
 
 def fmt(v, digits=4):

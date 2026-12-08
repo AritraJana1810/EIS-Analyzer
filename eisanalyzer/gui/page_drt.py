@@ -371,13 +371,14 @@ class DRTPage(Page):
             for c in (self.gamma, self.recon, self.crit):
                 c.placeholder(msg if c is self.gamma else "")
             for t in (self.t_lam, self.t_rinf, self.t_rpol, self.t_L, self.t_nrmse):
-                t.set("—")
+                t.set("—", tone=None)
             self.peak_model.set_df(pd.DataFrame())
             return
         self.t_lam.set(f"{r.lam:.3g}" + ("  ⚠" if r.lam_at_bound else ""),
                        f"method: {r.lam_method}" + ("\nλ is at the edge of the search range (1e-10 … 10): the criterion "
                                                      "has no interior minimum. Consider a manual λ or a frequency filter."
-                                                     if r.lam_at_bound else ""))
+                                                     if r.lam_at_bound else ""),
+                       "warn" if r.lam_at_bound else None)
         self.t_rinf.set(fmt(r.R_inf))
         self.t_rpol.set(fmt(r.R_pol))
         self.t_L.set(fmt(r.L, 3) if r.L else "—")
@@ -396,7 +397,7 @@ class DRTPage(Page):
         ax.set_xscale("log")
         ax.set_xlabel(self._xlabel())
         ax.set_ylabel("γ (Ω)")
-        ax.set_title(f"Spectrum #{s.index}", loc="left")
+        self.gamma.setTitle(f"Distribution of relaxation times · spectrum #{s.index}")
         ax.set_ylim(bottom=0)
         self.gamma.draw()
         self.peak_model.set_df(pd.DataFrame(pk).rename(columns={

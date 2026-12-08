@@ -119,6 +119,7 @@ class ComparePage(Page):
         self.sw_common.setToolTip("λ is chosen automatically for every compared spectrum and the median is applied to "
                                   "all of them, so differences between files are not caused by different regularisation.")
         self.inspector.addWidget(self.sw_common)
+        self.begin_actions()
         self.btn_drt = primary_button("Compute DRTs", "ph.play")
         self.btn_drt.clicked.connect(self.compute_drts)
         self.inspector.addWidget(self.btn_drt)

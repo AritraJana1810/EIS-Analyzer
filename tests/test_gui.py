@@ -253,3 +253,67 @@ def test_gui_charge_then_discharge_batches_are_all_exported(tmp_path, monkeypatc
     assert len(pd.read_excel(out, "DRT batch Summary")) == 6
     assert len(pd.read_excel(out, "KK summary")) == 6
     w.close()
+
+
+def test_gui_design_elements(tmp_path):
+    """Pinned run buttons, tab badges, coloured tiles, parameter formatting,
+    collapsible panels and the sidebar empty state (synthetic data, runs everywhere)."""
+    app = QtW.QApplication.instance() or QtW.QApplication([])
+    from PySide6.QtCore import QSettings
+    QSettings("EISAnalyzer", "EISAnalyzer").clear()
+    import numpy as np
+    from eisanalyzer.circuits import Circuit
+    from eisanalyzer.gui.main_window import MainWindow
+    f = np.logspace(5, -1, 41)
+    c = Circuit("R0-p(R1,CPE1)")
+    rows = []
+    for k in range(6):                                   # six sweeps = six spectra
+        Z = c.impedance([2.0, 10.0 + 2 * k, 1e-4, 0.9], f)
+        rows += [f"{fi},{z.real},{-z.imag}" for fi, z in zip(f, Z)]
+    path = tmp_path / "six_sweeps.csv"
+    path.write_text("\n".join(rows))
+    w = MainWindow()
+    w.resize(1440, 900)
+    w.show()
+    app.processEvents()
+    sb = w.sidebar
+    assert not sb.body.isVisible() and sb.hint.isVisible()          # empty state: only the hint
+    w.load_paths([str(path)])
+    _wait(app)
+    assert len(w.state.spectra_all) == 6
+    assert sb.body.isVisible() and not sb.hint.isVisible()
+    assert sb.files.height() < 60                                     # one file: one short row
+    assert sb.sel_edit.text() == "" and sb.sel_edit.placeholderText() == "all spectra"
+    # run buttons live in the pinned footer of each tab
+    fp = w.fit_page
+    assert fp.btn_fit.parent() is fp.footer and fp.footer.isVisibleTo(fp)
+    assert w.drt_page.btn_one.parent() is w.drt_page.footer
+    assert w.kk_page.btn_one.parent() is w.kk_page.footer
+    # parameter table: scientific notation, nothing truncated to '0.0...'
+    fp.circuit_edit.setText("R0-p(R1,CPE1)")
+    app.processEvents()
+    texts = [fp.ptable.item(i, 2).text() for i in range(fp.ptable.rowCount())]
+    assert any("e-" in t for t in texts), texts
+    # fit everything: tab badge and green tiles
+    fp.fit_all()
+    _wait(app)
+    fit_tab = w.nav.buttons[3].text()
+    assert fit_tab.startswith("Circuit Fit") and ("✓ 6" in fit_tab or "⚠" in fit_tab), fit_tab
+    w.state.set_current(1)
+    w.nav.setCurrentIndex(3)
+    app.processEvents()
+    assert fp.t_status.property("tone") == "good"
+    assert fp.t_chi.val.text() in ("none",) or fp.t_chi.property("tone") == "warn"
+    vals = {fp.res_model.data(fp.res_model.index(0, j)) for j in range(fp.res_model.columnCount())}
+    assert "yes" in vals or "no" in vals                              # no ✓ / ✗ marks
+    # panels can be hidden and come back
+    w.act_sidebar.setChecked(False)
+    w.act_inspector.setChecked(False)
+    app.processEvents()
+    assert not sb.isVisible() and not fp.side.isVisible()
+    w.act_sidebar.setChecked(True)
+    w.act_inspector.setChecked(True)
+    app.processEvents()
+    assert sb.isVisible() and fp.side.isVisible()
+    assert fp.nyq.fig.dpi == 100                                      # never inherits a system matplotlibrc
+    w.close()

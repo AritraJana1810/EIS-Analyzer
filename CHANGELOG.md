@@ -3,6 +3,18 @@
 All notable changes to EIS Analyzer. Each section is also shown as the patch
 notes of the corresponding release on GitHub.
 
+## Unreleased
+
+### Changed (interface)
+- **Run buttons are always visible.** *Fit*, *Compute DRT*, *Test* and the Compare actions sit in a pinned area at the bottom of the settings panel instead of below the settings, where they had to be scrolled to.
+- **Tabs show what has been computed** for the active file and channel: e.g. "Circuit Fit ✓ 275" (all fits fine) or "Circuit Fit ⚠ 12" (12 flagged with the report's rules); the same for KK and DRT, and the number of files ticked in Compare. Hover a tab for details.
+- **Coloured result tiles:** green when a result passes the checks, amber when it needs a look (parameter at a bound, NRMSE > 2 × batch median, KK residual above threshold, λ at the edge of its range), red when a fit did not converge. The Fit tab's χ² tile is replaced by **At bound** (χ² is in the NRMSE tile's tooltip).
+- **Parameter tables:** values are shown in scientific notation when small or large (e.g. `1e-4` instead of a truncated `0.0...`); yes/no columns read "yes"/"no" instead of ✓/✗; parameters at a bound are highlighted in amber.
+- **More room for plots:** the sidebar and the settings panel can be hidden (toolbar buttons, *View* menu, Ctrl+[ and Ctrl+]); the choice is remembered. The spectrum number moved from inside the plots to the card titles (and figure file names).
+- **Sidebar:** frequency filter and electrode area sit next to the spectrum selection; the file list is only as tall as needed; with *All cycles* on the selection box reads "all spectra"; before a file is opened only a short hint is shown.
+- Plots always render at 100 dpi on screen, whatever matplotlib settings a computer has (a system-wide setting could double all plot text).
+- Shorter KK tip, with the full explanation on hover.
+
 ## v1.0.0 — 2026-12-07
 
 First stable release. It contains everything from v0.1.0–v0.2.4 ([CHANGELOG.md](https://github.com/AritraJana1810/EIS-Analyzer/blob/main/CHANGELOG.md)): BioLogic `.mpr` import, DEIS spectrum separation with charge/discharge detection, Kramers–Kronig validation, equivalent-circuit fitting with smart circuit suggestion, DRT, cycling analysis (dQ/dV, cycle summary, GITT), file comparison, projects, reports, batch processing and Excel export.

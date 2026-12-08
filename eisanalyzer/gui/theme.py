@@ -112,10 +112,18 @@ QLabel#cardTitle {{ font-weight: 600; }}
 QFrame#tile {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 10px; }}
 QLabel#tileCaption {{ color: {t['text2']}; }}
 QLabel#tileValue {{ font-weight: 600; }}
+QFrame#tile[tone="good"] {{ border: 1px solid {t['success']}; }}
+QFrame#tile[tone="good"] QLabel#tileValue {{ color: {t['success']}; }}
+QFrame#tile[tone="warn"] {{ border: 1px solid {t['warning']}; }}
+QFrame#tile[tone="warn"] QLabel#tileValue {{ color: {t['warning']}; }}
+QFrame#tile[tone="bad"] {{ border: 1px solid {t['danger']}; }}
+QFrame#tile[tone="bad"] QLabel#tileValue {{ color: {t['danger']}; }}
 QFrame#emptyState {{ background: {t['card']}; border: 2px dashed {t['control_border']}; border-radius: 18px; }}
 
 /* ---------- inspector ---------- */
-QScrollArea#inspector, QWidget#inspectorBody {{ background: {t['bg']}; border: none; }}
+QScrollArea#inspector, QWidget#inspectorBody, QWidget#inspectorColumn {{ background: {t['bg']}; border: none; }}
+QWidget#inspectorFooter {{ background: {t['bg']}; border-top: 1px solid {t['border']}; }}
+QWidget#inspectorColumn {{ border-left: 1px solid {t['border']}; }}
 QFrame#separator {{ background: {t['border']}; max-height: 1px; min-height: 1px; border: none; }}
 
 /* ---------- controls ---------- */
@@ -183,6 +191,7 @@ def mpl_rc(t: dict) -> dict:
         "font.family": "sans-serif",
         "font.sans-serif": ["SF Pro Text", "Segoe UI", "Inter", "Helvetica Neue", "Arial", "DejaVu Sans"],
         "font.size": 9.5,
+        "figure.dpi": 100,
         "axes.facecolor": t["card"],
         "figure.facecolor": t["card"],
         "savefig.facecolor": "white",

@@ -12,7 +12,7 @@ from ..circuits import ELEMENT_HELP, ELEMENTS, PRESETS, Circuit, CircuitSyntaxEr
 from .units import write_excel
 from ..fitting import fit_circuit, fit_many
 from ..smart import suggest_circuits
-from .common import Page, fmt
+from .common import Page, fmt, num_text
 from ..results import add_step_column, describe, merge_fit_batch
 from .state import META_LABELS, Task, run_task
 from .widgets import Card, MetricTile, PandasModel, PlotCard, Switch, button, label, link_button, primary_button
@@ -60,7 +60,7 @@ class FitPage(Page):
         tiles.setSpacing(10)
         self.t_spec = MetricTile("Spectrum")
         self.t_nrmse = MetricTile("NRMSE")
-        self.t_chi = MetricTile("χ²ᵣ (weighted)")
+        self.t_chi = MetricTile("At bound")
         self.t_status = MetricTile("Status")
         for t in (self.t_spec, self.t_nrmse, self.t_chi, self.t_status):
             tiles.addWidget(t)
@@ -81,6 +81,7 @@ class FitPage(Page):
         self.ptab_card = Card("Fitted parameters")
         self.res_table = QTableView()
         self.res_model = PandasModel()
+        self.res_model.row_warn = lambda row: bool(row.get("On bound", False)) is True
         self.res_table.setModel(self.res_model)
         self.res_table.verticalHeader().setVisible(False)
         self.res_table.setAlternatingRowColors(True)
@@ -217,7 +218,7 @@ class FitPage(Page):
         self.ptable.setAlternatingRowColors(True)
         hh = self.ptable.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)      # values keep their full width
         self.ptable.setColumnHidden(1, True)
         self.ptable.setMinimumHeight(250)
         self.inspector.addWidget(self.ptable)
@@ -338,7 +339,7 @@ class FitPage(Page):
             self.ptable.setItem(i, 0, it)
             self.ptable.setItem(i, 1, QTableWidgetItem(prm.unit))
             for j, v in ((2, p0[i]), (3, lo[i]), (4, hi[i])):
-                vi = QTableWidgetItem(f"{v:.4g}")
+                vi = QTableWidgetItem(num_text(v))
                 vi.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 vi.setToolTip(unit)
                 self.ptable.setItem(i, j, vi)
@@ -715,7 +716,7 @@ class FitPage(Page):
             self.nyq.placeholder("Load a file and select a spectrum")
             self.resid.placeholder("")
             for t in (self.t_spec, self.t_nrmse, self.t_chi, self.t_status):
-                t.set("—")
+                t.set("—", tone=None)
             self.res_model.set_df(pd.DataFrame())
             return
         r = self._shown_result()
@@ -727,9 +728,22 @@ class FitPage(Page):
         if r is not None:
             Zs = Circuit(r.circuit).impedance(r.values, ff)
             ax.plot(Zs.real, -Zs.imag, "-", lw=2, label="fit", color="#007AFF")
-            self.t_nrmse.set(f"{100 * r.nrmse:.3f} %", f"normalised by {r.nrmse_norm} of |Z|")
-            self.t_chi.set(fmt(r.chi2_red, 3))
-            self.t_status.set("Converged" if r.success else "Not converged", r.message)
+            # colours follow the same rules as the report (results.fit_quality)
+            from ..results import NRMSE_FACTOR
+            b = self._batch()
+            med = (float(b["table"]["NRMSE (%)"].median()) / 100
+                   if b and self.circ is not None and b["circuit"] == r.circuit else None)
+            high = med is not None and r.nrmse > NRMSE_FACTOR * med
+            tone = "bad" if not r.success else ("warn" if (r.at_bound or high) else "good")
+            why = [f"normalised by {r.nrmse_norm} of |Z|", f"weighted χ²ᵣ = {fmt(r.chi2_red, 3)}"]
+            if med is not None:
+                why.append(f"batch median {100 * med:.3g} %" + (f" — this fit is above {NRMSE_FACTOR:g} × median" if high else ""))
+            self.t_nrmse.set(f"{100 * r.nrmse:.3f} %", "\n".join(why), tone)
+            self.t_chi.set(", ".join(r.at_bound) if r.at_bound else "none",
+                           "Parameters that ended on a bound (their standard errors are undefined)",
+                           "warn" if r.at_bound else "good")
+            self.t_status.set("Converged" if r.success else "Not converged", r.message,
+                              "good" if r.success else "bad")
             if r.at_bound:
                 self.warn.setText("⚠  On a bound: " + ", ".join(r.at_bound) +
                                   ".  Their standard errors are undefined — adjust bounds, fix them, or simplify the circuit.")
@@ -745,9 +759,9 @@ class FitPage(Page):
                                                 "Fixed": r.fixed, "On bound": [n in r.at_bound for n in r.names]}))
         else:
             self.warn.hide()
-            self.t_nrmse.set("—")
-            self.t_chi.set("—")
-            self.t_status.set("Not fitted")
+            self.t_nrmse.set("—", tone=None)
+            self.t_chi.set("—", tone=None)
+            self.t_status.set("Not fitted", tone=None)
             self.res_model.set_df(pd.DataFrame())
             if self.circ is not None:
                 try:
@@ -760,7 +774,7 @@ class FitPage(Page):
         ax.set_xlabel("Z′ (Ω)")
         ax.set_ylabel("−Z″ (Ω)")
         ax.set_aspect("equal", adjustable="datalim")
-        ax.set_title(f"Spectrum #{s.index}")
+        self.nyq.setTitle(f"Nyquist fit · spectrum #{s.index}")
         ax.legend()
         self.nyq.draw()
 

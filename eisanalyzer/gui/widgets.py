@@ -196,12 +196,18 @@ class MetricTile(QFrame):
         lay.addWidget(self.cap)
         lay.addWidget(self.val)
 
-    def set(self, value: str, tooltip: str | None = None):
+    def set(self, value: str, tooltip: str | None = None, tone: str | None = None):
+        """tone: "good" (green), "warn" (amber), "bad" (red) or None (neutral)."""
         from . import units
         self.cap.setText(units.unitize(self._raw_caption))
         self.val.setText(value)
         if tooltip:
             self.setToolTip(tooltip)
+        if self.property("tone") != (tone or ""):
+            self.setProperty("tone", tone or "")
+            for w in (self, self.val):
+                w.style().unpolish(w)
+                w.style().polish(w)
 
 
 def section_header(text: str) -> QLabel:
@@ -255,13 +261,21 @@ def link_button(text: str) -> QPushButton:
 
 
 # ---------------------------------------------------------------------------
+def _file_stem(title):
+    """'Nyquist fit · spectrum #1' -> 'Nyquist_fit_spectrum_1' (safe on every OS)."""
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("_") or "plot"
+
+
 class PlotCard(Card):
     """A card holding a matplotlib figure with home / zoom / pan / export
     buttons and an optional hover read-out."""
 
     def __init__(self, title: str, parent=None, min_height=260):
         super().__init__(title, parent, margins=(10, 10, 10, 6))
-        self.fig = Figure(layout="constrained")
+        # fixed screen resolution: never inherit a system matplotlibrc (which can e.g. set 200 dpi and
+        # double every font); Qt scales the canvas itself on high-DPI displays
+        self.fig = Figure(layout="constrained", dpi=100)
         self.canvas = FigureCanvasQTAgg(self.fig)
         self.canvas.setMinimumHeight(min_height)
         self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -317,7 +331,7 @@ class PlotCard(Card):
         self._nav.pan()
 
     def export(self):
-        name = (self.title_label.text() if self.title_label else "figure").replace(" ", "_")
+        name = _file_stem(self.title_label.text() if self.title_label else "figure")
         fn, _ = QFileDialog.getSaveFileName(self, "Export figure", name + ".png",
                                             "PNG image (*.png);;SVG vector (*.svg);;PDF (*.pdf);;TIFF (*.tif)")
         if fn:
@@ -340,7 +354,7 @@ class PlotCard(Card):
         if not frames:
             QMessageBox.information(self, "Nothing to export", "This plot does not contain any data yet.")
             return
-        name = (self.title_label.text() if self.title_label else "plot").replace(" ", "_").replace("/", "-")
+        name = _file_stem(self.title_label.text() if self.title_label else "plot")
         fn, _ = QFileDialog.getSaveFileName(self, "Export plot data", name + ".xlsx", "Excel workbook (*.xlsx)")
         if fn:
             if not fn.lower().endswith(".xlsx"):
@@ -419,6 +433,8 @@ class PandasModel(QAbstractTableModel):
         super().__init__(parent)
         self._df = df if df is not None else pd.DataFrame()
 
+    row_warn = None   # optional callable(row Series) -> True to highlight that row in amber
+
     def set_df(self, df):
         self.beginResetModel()
         self._df = df.reset_index(drop=True)
@@ -441,8 +457,15 @@ class PandasModel(QAbstractTableModel):
             if isinstance(v, (float, np.floating)):
                 return "—" if not np.isfinite(v) else f"{v:.5g}"
             if isinstance(v, (bool, np.bool_)):
-                return "✓" if v else "✗"
+                return "yes" if v else "no"       # unambiguous (✓ / ✗ marks were easy to misread)
             return str(v)
+        if role == Qt.BackgroundRole and self.row_warn is not None:
+            try:
+                if self.row_warn(self._df.iloc[idx.row()]):
+                    from PySide6.QtGui import QColor
+                    return QColor(255, 149, 0, 48)          # amber: needs attention
+            except Exception:  # noqa: BLE001
+                return None
         if role == Qt.TextAlignmentRole:
             return int(Qt.AlignRight | Qt.AlignVCenter) if isinstance(v, (int, float, np.number)) else int(Qt.AlignLeft | Qt.AlignVCenter)
         return None
